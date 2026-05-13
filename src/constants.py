@@ -1,0 +1,31 @@
+PROVIDERS: dict[str, tuple[str, str]] = {
+    "openai": ("OPENAI_API_KEY", "openai:gpt-4o-mini"),
+    "anthropic": ("ANTHROPIC_API_KEY", "anthropic:claude-haiku-4-5-20251001"),
+    "gemini": ("GOOGLE_API_KEY", "google-gla:gemini-2.0-flash"),
+    "groq": ("GROQ_API_KEY", "groq:llama-3.3-70b-versatile"),
+    "grok": ("XAI_API_KEY", "xai:grok-3-mini-fast"),
+}
+
+VIDEO_EXTENSIONS: set[str] = {".mkv", ".mp4"}
+
+OUTPUT_FORMATS: list[str] = ["srt"]
+
+TEXT_CODECS: set[str] = {
+    "subrip",
+    "ass",
+    "ssa",
+    "webvtt",
+    "mov_text",
+    "text",
+    "microdvd",
+    "jacosub",
+    "realtext",
+    "sami",
+}
+
+FFMPEG_INSTALL_HINTS: dict[str, str] = {
+    "win32": "winget install Gyan.FFmpeg  (or: choco install ffmpeg  /  https://ffmpeg.org/download.html)",
+    "darwin": "brew install ffmpeg  (or: sudo port install ffmpeg  /  https://ffmpeg.org/download.html)",
+    "linux": "sudo apt install ffmpeg  (Debian/Ubuntu)  |  sudo dnf install ffmpeg  (Fedora)  |  sudo pacman -S ffmpeg  (Arch)  |  sudo zypper install ffmpeg  (openSUSE)",
+    "freebsd": "pkg install ffmpeg",
+}
