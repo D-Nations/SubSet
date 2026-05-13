@@ -11,8 +11,9 @@ The translator is currently tuned for English source subtitles. Japanese is the 
 - Parses standard SRT blocks with cue index, timestamp, and subtitle text.
 - Preserves cue numbering and timing in generated subtitle files.
 - Groups short subtitle fragments that look like one sentence before translating, then splits the translated result back across the original cues.
-- Caches repeated subtitle text so each unique group is translated only once per run.
-- Runs translation batches in parallel for faster long-file processing.
+- Sends all subtitle groups for a file in one structured JSON translation request when possible.
+- Falls back to chunked requests if the whole-file request is too large or cannot be parsed.
+- Accepts show, movie, episode, genre, notes, and glossary context for better names and domain terminology.
 - Preserves full-cue italics written as `<i>...</i>`.
 - Keeps speaker-style multi-line cues together when every source line starts with `-`.
 - Cleans spacing around Japanese punctuation and wraps longer translated lines.
@@ -88,6 +89,35 @@ Choose a provider or model for one run:
 uv run python main.py translate subs.srt subs.ja.srt --provider openai --model openai:gpt-4o
 ```
 
+Add title, episode, genre, and terminology context:
+
+```powershell
+uv run python main.py translate subs.srt subs.ja.srt `
+  --title "Example Show" `
+  --content-type show `
+  --genre "sci-fi mystery" `
+  --episode "S01E03 - The Signal" `
+  --glossary "Aster Gate = アスターゲート; Keep Nova as Nova"
+```
+
+You can also provide a JSON context file:
+
+```json
+{
+  "title": "Example Show",
+  "content_type": "show",
+  "genre": "sci-fi mystery",
+  "episode": "S01E03 - The Signal",
+  "synopsis": "The crew traces a strange transmission to an abandoned relay station.",
+  "notes": "Keep dialogue natural and concise.",
+  "glossary": "Aster Gate = アスターゲート; Keep Nova as Nova"
+}
+```
+
+```powershell
+uv run python main.py translate subs.srt subs.ja.srt --context-file context.json
+```
+
 The module entry point works too:
 
 ```powershell
@@ -108,12 +138,13 @@ In the GUI:
 
 1. Choose the target language.
 2. Choose the source subtitle language used for stream selection.
-3. Click `Add Directory` and pick a folder containing `.mkv` or `.mp4` files.
-4. Review or choose subtitle tracks when prompted.
-5. Keep `Skip if target lang in container` enabled to avoid duplicate language tracks.
-6. Keep `Skip SDH/HI/commentary tracks` enabled to prefer regular dialogue subtitle tracks.
-7. Enable `Remux into container` when you want a copied video file with the translated subtitle added.
-8. Click `Start Translation`.
+3. Click `Context` and add title, type, genre, episode, synopsis, notes, or glossary details.
+4. Click `Add Directory` and pick a folder containing `.mkv` or `.mp4` files.
+5. Review or choose subtitle tracks when prompted.
+6. Keep `Skip if target lang in container` enabled to avoid duplicate language tracks.
+7. Keep `Skip SDH/HI/commentary tracks` enabled to prefer regular dialogue subtitle tracks.
+8. Enable `Remux into container` when you want a copied video file with the translated subtitle added.
+9. Click `Start Translation`.
 
 For a video named `movie.mkv` and target language `ja`, SubSet writes `movie.ja.srt`. If remuxing is enabled, it also writes a copied container such as `movie.jpn.mkv`.
 
@@ -144,6 +175,14 @@ Translate command:
 | `--target-lang` | `ja` | Target language code for translation. |
 | `--provider` | `.env` or `openai` | Provider name: `openai`, `anthropic`, `gemini`, `groq`, or `grok`. |
 | `--model` | provider default | Provider model string passed through `pydantic-ai`. |
+| `--context-file` | none | JSON context file, or plain-text notes file. |
+| `--title` | none | Show or movie title. |
+| `--content-type` | none | Content type, such as `show`, `movie`, `anime`, or `game`. |
+| `--genre` | none | Genre context. |
+| `--episode` | none | Episode title, number, or short description. |
+| `--synopsis` | none | Show, movie, or episode synopsis. |
+| `--notes` | none | Extra translation instructions. |
+| `--glossary` | none | Names, terms, and preferred translations. |
 
 Run-queue command:
 
@@ -173,13 +212,16 @@ SubSet writes the same cue index and timestamp, replacing only the subtitle text
 
 1. `src.parser` reads the input SRT file as UTF-8 or UTF-8 with BOM.
 2. `src.grouping` identifies cues that can be translated together, especially subtitle fragments split across adjacent cues.
-3. `src.translation` batches unique subtitle groups through the configured `pydantic-ai` provider.
-4. `src.formatting` splits grouped translations back across cues, reapplies full-cue italics, wraps long lines, and writes the output SRT.
-5. For video sources, `src.extractor` uses `ffprobe` to inspect subtitle streams, `ffmpeg` to extract text subtitles, and optionally `ffmpeg` again to remux the translated subtitle into a copied container.
+3. `src.context` builds optional title, genre, episode, synopsis, notes, and glossary context.
+4. `src.translation` sends subtitle groups as ID-preserving JSON through the configured `pydantic-ai` provider.
+5. If the whole-file JSON request fails, `src.translation` falls back to smaller chunks and then individual groups as needed.
+6. `src.formatting` splits grouped translations back across cues, reapplies full-cue italics, wraps long lines, and writes the output SRT.
+7. For video sources, `src.extractor` uses `ffprobe` to inspect subtitle streams, `ffmpeg` to extract text subtitles, and optionally `ffmpeg` again to remux the translated subtitle into a copied container.
 
 ## Limitations
 
 - The translation prompt currently assumes English source subtitles.
+- Very large files may fall back from one whole-file translation request to chunked requests because of provider context or output limits.
 - The queue directory scanner currently handles `.mkv` and `.mp4` video files.
 - Video extraction only works with text subtitle codecs that `ffmpeg` can convert to SRT.
 - Mixed inline tags are not fully preserved. Full-cue italics are restored, but other embedded tags may be stripped during translation.
@@ -216,6 +258,7 @@ SubSet/
 |-- src/
 |   |-- cli.py           # Command parsing
 |   |-- clients.py       # LLM provider client setup
+|   |-- context.py       # Show, movie, episode, and glossary context
 |   |-- constants.py     # Provider, ffmpeg, and format constants
 |   |-- extractor.py     # ffprobe/ffmpeg subtitle extraction and remuxing
 |   |-- formatting.py    # Output splitting, wrapping, and styling

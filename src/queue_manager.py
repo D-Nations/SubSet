@@ -1,10 +1,11 @@
 import logging
 import json
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from src.constants import VIDEO_EXTENSIONS
+from src.context import TranslationContext
 
 _log = logging.getLogger("subset")
 
@@ -20,6 +21,13 @@ class QueueEntry:
     subtitle_stream: int = 0  # stream index used when source_type == "video"
     output_format: str = "srt"
     enabled: bool = True
+    context: TranslationContext = field(default_factory=TranslationContext)
+
+    @classmethod
+    def from_dict(cls, item: dict) -> "QueueEntry":
+        data = item.copy()
+        data["context"] = TranslationContext.from_mapping(data.get("context"))
+        return cls(**data)
 
 
 class QueueManager:
@@ -33,6 +41,7 @@ class QueueManager:
         target_lang: str = "ja",
         recursive: bool = True,
         output_format: str = "srt",
+        context: TranslationContext | None = None,
     ) -> list[QueueEntry]:
         dir_path = Path(directory)
         glob = "**/*" if recursive else "*"
@@ -55,6 +64,7 @@ class QueueManager:
                     target_lang=target_lang,
                     source_type="video",
                     output_format=output_format,
+                    context=context or TranslationContext(),
                 )
             else:
                 continue
@@ -82,7 +92,7 @@ class QueueManager:
         if not self.queue_file.exists():
             return
         data = json.loads(self.queue_file.read_text(encoding="utf-8"))
-        self.entries = [QueueEntry(**item) for item in data]
+        self.entries = [QueueEntry.from_dict(item) for item in data]
 
     def run(
         self,
@@ -118,6 +128,7 @@ class QueueManager:
                             str(srt),
                             entry.output_file,
                             target_lang=entry.target_lang,
+                            context=entry.context,
                             on_progress=make_sub_cb(entry, i),
                         )
                     finally:
@@ -127,6 +138,7 @@ class QueueManager:
                         entry.input_file,
                         entry.output_file,
                         target_lang=entry.target_lang,
+                        context=entry.context,
                         on_progress=make_sub_cb(entry, i),
                     )
                 if remux and entry.source_type == "video":

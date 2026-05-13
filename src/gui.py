@@ -8,6 +8,7 @@ from tkinter import filedialog, messagebox, ttk
 import pycountry
 
 from src.constants import OUTPUT_FORMATS, PROVIDERS, SPECIAL_TRACK_KEYWORDS
+from src.context import TranslationContext
 from src.extractor import check_ffmpeg, list_subtitle_streams
 from src.log import LOG_FILE, setup_logging
 from src.queue_manager import QueueEntry, QueueManager
@@ -38,6 +39,7 @@ class App(tk.Tk):
 
         self._manager = QueueManager()
         self._msg_queue: Queue = Queue()
+        self._context = TranslationContext()
 
         self._build_ui()
         self._poll()
@@ -48,6 +50,7 @@ class App(tk.Tk):
 
         ttk.Button(toolbar, text="Add Directory", command=self._add_directory).pack(side=tk.LEFT, padx=2)
         ttk.Button(toolbar, text="Remove Selected", command=self._remove_selected).pack(side=tk.LEFT, padx=2)
+        ttk.Button(toolbar, text="Context", command=self._edit_context).pack(side=tk.LEFT, padx=2)
         ttk.Separator(toolbar, orient=tk.VERTICAL).pack(side=tk.LEFT, padx=6, fill=tk.Y)
         ttk.Label(toolbar, text="Lang:").pack(side=tk.LEFT)
         self._lang_var = tk.StringVar(value=_LANG_BY_CODE.get("ja", _LANG_LABELS[0]))
@@ -229,6 +232,9 @@ class App(tk.Tk):
             out_path = Path(entry.output_file)
             out_display = f"...\\{out_path.name}" if out_path.parent == in_path.parent else str(out_path)
             info = f"{icon}  {in_path.name}  →  {out_display}"
+            if not entry.context.is_empty():
+                context_label = entry.context.title or entry.context.episode or entry.context.genre or "context"
+                info += f"  [{context_label}]"
             subs = "✓" if out_path.exists() else ""
             tag = entry.status if entry.status in _STATUS_COLORS and _STATUS_COLORS[entry.status] else ""
             self._tree.insert("", tk.END, iid=str(i), values=(check, subs, info), tags=(tag,) if tag else ())
@@ -267,6 +273,80 @@ class App(tk.Tk):
             entry.enabled = not entry.enabled
             self._tree.set(item, "check", "☑" if entry.enabled else "☐")
 
+    def _edit_context(self) -> None:
+        dlg = tk.Toplevel(self)
+        dlg.title("Translation Context")
+        dlg.geometry("620x620")
+        dlg.minsize(520, 480)
+        dlg.grab_set()
+
+        frame = ttk.Frame(dlg, padding=8)
+        frame.pack(fill=tk.BOTH, expand=True)
+        frame.columnconfigure(1, weight=1)
+
+        one_line_fields = [
+            ("Title", "title"),
+            ("Type", "content_type"),
+            ("Genre", "genre"),
+            ("Episode", "episode"),
+        ]
+        vars_by_field: dict[str, tk.StringVar] = {}
+        for row, (label, field) in enumerate(one_line_fields):
+            ttk.Label(frame, text=label).grid(row=row, column=0, sticky=tk.W, padx=(0, 6), pady=2)
+            var = tk.StringVar(value=getattr(self._context, field))
+            vars_by_field[field] = var
+            ttk.Entry(frame, textvariable=var).grid(row=row, column=1, sticky=tk.EW, pady=2)
+
+        text_fields = [
+            ("Synopsis", "synopsis", 5),
+            ("Notes", "notes", 5),
+            ("Glossary", "glossary", 7),
+        ]
+        text_boxes: dict[str, tk.Text] = {}
+        row = len(one_line_fields)
+        for label, field, height in text_fields:
+            ttk.Label(frame, text=label).grid(row=row, column=0, sticky=tk.NW, padx=(0, 6), pady=(8, 2))
+            box = tk.Text(frame, height=height, wrap=tk.WORD)
+            box.insert("1.0", getattr(self._context, field))
+            box.grid(row=row, column=1, sticky=tk.NSEW, pady=(8, 2))
+            frame.rowconfigure(row, weight=1)
+            text_boxes[field] = box
+            row += 1
+
+        apply_existing = tk.BooleanVar(value=True)
+        ttk.Checkbutton(
+            frame,
+            text="Apply to existing queue entries",
+            variable=apply_existing,
+        ).grid(row=row, column=1, sticky=tk.W, pady=(8, 2))
+        row += 1
+
+        buttons = ttk.Frame(frame)
+        buttons.grid(row=row, column=0, columnspan=2, sticky=tk.E, pady=(8, 0))
+
+        def read_context() -> TranslationContext:
+            return TranslationContext(
+                title=vars_by_field["title"].get().strip(),
+                content_type=vars_by_field["content_type"].get().strip(),
+                genre=vars_by_field["genre"].get().strip(),
+                episode=vars_by_field["episode"].get().strip(),
+                synopsis=text_boxes["synopsis"].get("1.0", tk.END).strip(),
+                notes=text_boxes["notes"].get("1.0", tk.END).strip(),
+                glossary=text_boxes["glossary"].get("1.0", tk.END).strip(),
+            )
+
+        def on_ok() -> None:
+            self._context = read_context()
+            if apply_existing.get():
+                for entry in self._manager.entries:
+                    entry.context = self._context
+            self._refresh()
+            self._status_var.set("Context updated")
+            dlg.destroy()
+
+        ttk.Button(buttons, text="Cancel", command=dlg.destroy).pack(side=tk.RIGHT, padx=4)
+        ttk.Button(buttons, text="OK", command=on_ok).pack(side=tk.RIGHT)
+
     def _toggle_all(self) -> None:
         if not self._manager.entries:
             return
@@ -281,7 +361,7 @@ class App(tk.Tk):
             return
         lang = _LANG_BY_LABEL.get(self._lang_var.get(), "ja")
         fmt = self._format_var.get() or OUTPUT_FORMATS[0]
-        added = self._manager.add_directory(directory, target_lang=lang, output_format=fmt)
+        added = self._manager.add_directory(directory, target_lang=lang, output_format=fmt, context=self._context)
 
         video_entries = [e for e in added if e.source_type == "video"]
         if video_entries:
@@ -357,6 +437,9 @@ class App(tk.Tk):
             return
         self._manager.queue_file = Path(path)
         self._manager.load()
+        contexts = [entry.context for entry in self._manager.entries if not entry.context.is_empty()]
+        if contexts:
+            self._context = contexts[0]
         self._refresh()
         self._status_var.set(f"Loaded {len(self._manager.entries)} entries")
 

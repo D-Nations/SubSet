@@ -4,14 +4,19 @@ from typing import Protocol
 from pydantic_ai import Agent
 
 from src.constants import PROVIDERS
+from src.context import TranslationContext
 
 
-def system_prompt(target_lang: str) -> str:
-    return (
+def system_prompt(target_lang: str, context: TranslationContext | None = None) -> str:
+    prompt = (
         f"You are a subtitle translator. Translate subtitles from English to {target_lang}. "
-        "Return ONLY the translated text with no commentary. "
-        "Preserve formatting, speaker dashes (-), and proper nouns."
+        "Use any provided show, movie, episode, genre, and glossary context to keep names, terminology, tone, "
+        "and register consistent. Preserve speaker dashes (-), line breaks inside each item, and proper nouns "
+        "unless the glossary or context says to localize them. Return only the requested payload with no commentary."
     )
+    if context and not context.is_empty():
+        prompt += f"\n\nContext:\n{context.to_prompt()}"
+    return prompt
 
 
 class TranslationClient(Protocol):
@@ -19,10 +24,10 @@ class TranslationClient(Protocol):
 
 
 class LLMClient:
-    def __init__(self, env_var: str, model: str, target_lang: str) -> None:
+    def __init__(self, env_var: str, model: str, target_lang: str, context: TranslationContext | None = None) -> None:
         if not os.getenv(env_var):
             raise ValueError(f"${env_var} not set")
-        self._agent = Agent(model, output_type=str, system_prompt=system_prompt(target_lang))
+        self._agent = Agent(model, output_type=str, system_prompt=system_prompt(target_lang, context))
 
     def translate(self, text: str) -> str:
         return self._agent.run_sync(text).output
@@ -31,9 +36,14 @@ class LLMClient:
 PROVIDER_NAMES: list[str] = list(PROVIDERS)
 
 
-def get_client(provider: str, target_lang: str, model: str | None = None) -> TranslationClient:
+def get_client(
+    provider: str,
+    target_lang: str,
+    model: str | None = None,
+    context: TranslationContext | None = None,
+) -> TranslationClient:
     if provider not in PROVIDERS:
         raise ValueError(f"Unknown provider '{provider}'. Valid: {', '.join(PROVIDERS)}")
     api_key_env, model_env, default_model = PROVIDERS[provider]
     resolved_model = model or os.getenv(model_env) or default_model
-    return LLMClient(api_key_env, resolved_model, target_lang)
+    return LLMClient(api_key_env, resolved_model, target_lang, context)
