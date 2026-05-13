@@ -88,8 +88,9 @@ class QueueManager:
         self,
         on_progress: Callable[[QueueEntry, int, int], None] | None = None,
         on_sub_progress: Callable[[QueueEntry, int, int, int, int], None] | None = None,
+        remux: bool = False,
     ) -> None:
-        from src.extractor import extract_subtitles
+        from src.extractor import extract_subtitles, remux_subtitles
         from src.translation import translate_srt
 
         pending = self.pending()
@@ -128,6 +129,13 @@ class QueueManager:
                         target_lang=entry.target_lang,
                         on_progress=make_sub_cb(entry, i),
                     )
+                if remux and entry.source_type == "video":
+                    import pycountry
+
+                    lang = pycountry.languages.get(alpha_2=entry.target_lang)
+                    iso3 = lang.alpha_3 if lang and hasattr(lang, "alpha_3") else entry.target_lang
+                    remuxed = remux_subtitles(entry.input_file, entry.output_file, iso3)
+                    _log.info("Remuxed: %s", remuxed)
                 entry.status = "done"
                 entry.enabled = False
                 _log.info("Done: %s", entry.output_file)

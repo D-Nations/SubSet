@@ -91,6 +91,8 @@ class App(tk.Tk):
         ttk.Checkbutton(toolbar, text="Skip SDH/HI/commentary tracks", variable=self._skip_special_var).pack(
             side=tk.LEFT, padx=2
         )
+        self._remux_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(toolbar, text="Remux into container", variable=self._remux_var).pack(side=tk.LEFT, padx=2)
 
         list_frame = ttk.LabelFrame(self, text="Queue", padding=4)
         list_frame.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
@@ -399,7 +401,7 @@ class App(tk.Tk):
                     pct = (file_idx + done / total) / file_total * 100
                     self._msg_queue.put(("sub_progress", entry, pct, file_total))
 
-            self._manager.run(on_progress=on_progress, on_sub_progress=on_sub_progress)
+            self._manager.run(on_progress=on_progress, on_sub_progress=on_sub_progress, remux=self._remux_var.get())
             self._msg_queue.put(("done", None, len(self._manager.entries), len(self._manager.entries)))
 
         threading.Thread(target=run, daemon=True).start()

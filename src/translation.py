@@ -1,7 +1,9 @@
 import logging
 import os
 import re
+import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -28,43 +30,60 @@ def _translate_one(text: str, client: TranslationClient) -> str:
     return clean_translation(client.translate(strip_tags(text)))
 
 
+def _process_batch(batch: list[str], client: TranslationClient) -> dict[str, str]:
+    batch_result: dict[str, str] = {}
+    simple = [t for t in batch if "\n" not in t]
+    multiline = [t for t in batch if "\n" in t]
+
+    for text in multiline:
+        batch_result[text] = _translate_one(text, client)
+
+    if not simple:
+        return batch_result
+
+    if len(simple) == 1:
+        batch_result[simple[0]] = _translate_one(simple[0], client)
+    else:
+        numbered = "\n".join(f"{i + 1}. {strip_tags(t)}" for i, t in enumerate(simple))
+        parts = _parse_numbered(client.translate(numbered), len(simple))
+        if len(parts) == len(simple):
+            for text, translated in zip(simple, parts):
+                batch_result[text] = clean_translation(translated)
+        else:
+            for text in simple:
+                batch_result[text] = _translate_one(text, client)
+
+    return batch_result
+
+
 def translate_text_map(
     texts: list[str],
     client: TranslationClient,
     max_batch: int = 25,
     on_batch: Callable[[int, int], None] | None = None,
+    max_workers: int = 4,
 ) -> dict[str, str]:
     unique = list(dict.fromkeys(texts))
     result: dict[str, str] = {}
     batches = [unique[i : i + max_batch] for i in range(0, len(unique), max_batch)]
+    total = len(batches)
+    completed = 0
+    lock = threading.Lock()
 
-    for batch_idx, batch in enumerate(batches):
-        simple = [t for t in batch if "\n" not in t]
-        multiline = [t for t in batch if "\n" in t]
-
-        for text in multiline:
-            result[text] = _translate_one(text, client)
-
-        if not simple:
-            if on_batch:
-                on_batch(batch_idx + 1, len(batches))
-            continue
-
-        if len(simple) == 1:
-            result[simple[0]] = _translate_one(simple[0], client)
-        else:
-            numbered = "\n".join(f"{i + 1}. {strip_tags(t)}" for i, t in enumerate(simple))
-            parts = _parse_numbered(client.translate(numbered), len(simple))
-            if len(parts) == len(simple):
-                for text, translated in zip(simple, parts):
-                    result[text] = clean_translation(translated)
-            else:
-                for text in simple:
-                    result[text] = _translate_one(text, client)
-
-        _log.debug("Batch %d/%d done", batch_idx + 1, len(batches))
+    def run_batch(batch: list[str]) -> dict[str, str]:
+        nonlocal completed
+        batch_result = _process_batch(batch, client)
+        with lock:
+            completed += 1
+            done = completed
+        _log.debug("Batch %d/%d done", done, total)
         if on_batch:
-            on_batch(batch_idx + 1, len(batches))
+            on_batch(done, total)
+        return batch_result
+
+    with ThreadPoolExecutor(max_workers=min(max_workers, total or 1)) as executor:
+        for batch_result in executor.map(run_batch, batches):
+            result.update(batch_result)
 
     return result
 

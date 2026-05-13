@@ -30,6 +30,36 @@ def list_subtitle_streams(video_path: str | Path) -> list[dict]:
     return [s for s in streams if s.get("codec_name") in TEXT_CODECS]
 
 
+def remux_subtitles(video_path: str | Path, subtitle_path: str | Path, lang_iso3: str) -> Path:
+    """Mux translated subtitle into a copy of the video container. Returns path to remuxed file."""
+    video = Path(video_path)
+    sub = Path(subtitle_path)
+    output = video.with_name(f"{video.stem}.{lang_iso3}{video.suffix}")
+    result = subprocess.run(
+        [
+            "ffmpeg",
+            "-i",
+            str(video),
+            "-i",
+            str(sub),
+            "-map",
+            "0",
+            "-map",
+            "1",
+            "-c",
+            "copy",
+            "-metadata:s:s:0",
+            f"language={lang_iso3}",
+            "-y",
+            str(output),
+        ],
+        capture_output=True,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"Remux failed: {result.stderr.decode(errors='replace')}")
+    return output
+
+
 def extract_subtitles(video_path: str | Path, stream_index: int = 0) -> Path | None:
     """Extract a subtitle stream from a video to a .srt file beside it.
 
