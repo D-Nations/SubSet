@@ -1,87 +1,83 @@
+import os
+import re
 from pathlib import Path
 
-from deep_translator import GoogleTranslator
+from dotenv import load_dotenv
 from tqdm import tqdm
 
-from .formatting import format_group_output
-from .grouping import build_cue_info, build_groups
-from .models import PACK_SEPARATOR
-from .parser import parse_srt
-from .proper_nouns import protect, restore
-from .text import clean_translation, strip_tags
+from src.clients import TranslationClient, get_client
+from src.formatting import format_group_output
+from src.grouping import build_cue_info, build_groups
+from src.parser import parse_srt
+from src.text import clean_translation, strip_tags
 
 
-def _translate_one(text: str, translator: GoogleTranslator) -> str:
-    plain = strip_tags(text)
-    protected, words = protect(plain)
-    result = clean_translation(translator.translate(protected))
-    return restore(result, words)
+def _parse_numbered(response: str, expected: int) -> list[str]:
+    lines = [line.strip() for line in response.strip().splitlines() if line.strip()]
+    parts = [m.group(1) for line in lines if (m := re.match(r"^\d+[.)]\s*(.+)$", line))]
+    if len(parts) == expected:
+        return parts
+    chunks = [re.sub(r"^\d+[.)]\s*", "", c.strip()) for c in re.split(r"\n{2,}", response.strip()) if c.strip()]
+    return chunks if len(chunks) == expected else []
+
+
+def _translate_one(text: str, client: TranslationClient) -> str:
+    return clean_translation(client.translate(strip_tags(text)))
 
 
 def translate_text_map(
     texts: list[str],
-    translator: GoogleTranslator,
-    max_chunk_chars: int = 1600,
+    client: TranslationClient,
+    max_batch: int = 25,
 ) -> dict[str, str]:
-    unique_texts = list(dict.fromkeys(texts))
+    unique = list(dict.fromkeys(texts))
+    result: dict[str, str] = {}
+    batches = [unique[i : i + max_batch] for i in range(0, len(unique), max_batch)]
 
-    # Protect proper nouns before packing; track per-text word lists
-    protected_texts: list[str] = []
-    pn_words: list[list[str]] = []
-    for text in unique_texts:
-        protected, words = protect(strip_tags(text))
-        protected_texts.append(protected)
-        pn_words.append(words)
+    for batch in tqdm(batches, desc="Translating subtitle groups"):
+        simple = [t for t in batch if "\n" not in t]
+        multiline = [t for t in batch if "\n" in t]
 
-    # Build chunks by index into unique_texts
-    chunk_groups: list[list[int]] = []
-    current: list[int] = []
-    current_length = 0
+        for text in multiline:
+            result[text] = _translate_one(text, client)
 
-    for i, protected in enumerate(protected_texts):
-        extra = len(protected) + (len(PACK_SEPARATOR) if current else 0)
-        if current and current_length + extra > max_chunk_chars:
-            chunk_groups.append(current)
-            current = [i]
-            current_length = len(protected)
+        if not simple:
+            continue
+
+        if len(simple) == 1:
+            result[simple[0]] = _translate_one(simple[0], client)
+            continue
+
+        numbered = "\n".join(f"{i + 1}. {strip_tags(t)}" for i, t in enumerate(simple))
+        parts = _parse_numbered(client.translate(numbered), len(simple))
+
+        if len(parts) == len(simple):
+            for text, translated in zip(simple, parts):
+                result[text] = clean_translation(translated)
         else:
-            if current:
-                current_length += len(PACK_SEPARATOR)
-            current.append(i)
-            current_length += len(protected)
+            for text in simple:
+                result[text] = _translate_one(text, client)
 
-    if current:
-        chunk_groups.append(current)
-
-    translated_map: dict[str, str] = {}
-
-    for indices in tqdm(chunk_groups, desc="Translating subtitle groups"):
-        chunk = [protected_texts[i] for i in indices]
-        packed = f" {PACK_SEPARATOR} ".join(chunk)
-        translated = translator.translate(packed)
-        parts = [clean_translation(p) for p in translated.split(PACK_SEPARATOR)]
-
-        if len(parts) != len(indices):
-            parts = [clean_translation(translator.translate(protected_texts[i])) for i in indices]
-
-        for idx, part in zip(indices, parts):
-            translated_map[unique_texts[idx]] = restore(part, pn_words[idx])
-
-    return translated_map
+    return result
 
 
 def translate_srt(
     input_file: str,
     output_file: str,
     target_lang: str = "ja",
+    provider: str | None = None,
+    model: str | None = None,
 ) -> None:
+    load_dotenv()
+    _provider = provider or os.getenv("TRANSLATOR_PROVIDER", "openai")
+    client = get_client(_provider, target_lang, model or os.getenv("TRANSLATOR_MODEL"))
+
     cues = [build_cue_info(cue) for cue in parse_srt(input_file)]
     groups = build_groups(cues)
-    translator = GoogleTranslator(source="en", target=target_lang)
-    translation_cache = translate_text_map([group.source_text for group in groups], translator)
+    translation_cache = translate_text_map([group.source_text for group in groups], client)
 
     def translate_fn(text: str) -> str:
-        return _translate_one(text, translator)
+        return _translate_one(text, client)
 
     output_lines: list[str] = []
     for group in groups:

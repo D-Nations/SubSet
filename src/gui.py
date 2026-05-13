@@ -4,7 +4,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from .queue_manager import QueueEntry, QueueManager
+from src.queue_manager import QueueEntry, QueueManager
 
 _STATUS_ICONS = {"pending": "⏳", "running": "▶", "done": "✓", "error": "✗"}
 _STATUS_COLORS = {"done": "green", "error": "red", "running": "blue", "pending": ""}

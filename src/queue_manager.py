@@ -56,7 +56,7 @@ class QueueManager:
         self.entries = [QueueEntry(**item) for item in data]
 
     def run(self, on_progress: Callable[[QueueEntry, int, int], None] | None = None) -> None:
-        from .translation import translate_srt
+        from src.translation import translate_srt
 
         pending = self.pending()
         for i, entry in enumerate(pending):

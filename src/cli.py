@@ -1,15 +1,18 @@
 import argparse
 
-from .queue_manager import QueueManager
-from .translation import translate_srt
+from src.clients import PROVIDER_NAMES
+from src.queue_manager import QueueManager
+from src.translation import translate_srt
 
 
 def _cmd_translate(args: argparse.Namespace) -> None:
-    translate_srt(args.input_file, args.output_file, target_lang=args.target_lang)
+    translate_srt(
+        args.input_file, args.output_file, target_lang=args.target_lang, provider=args.provider, model=args.model
+    )
 
 
 def _cmd_gui(_args: argparse.Namespace) -> None:
-    from .gui import run_gui
+    from src.gui import run_gui
 
     run_gui()
 
@@ -42,6 +45,13 @@ def main() -> None:
     p_translate.add_argument("input_file")
     p_translate.add_argument("output_file")
     p_translate.add_argument("--target-lang", default="ja")
+    p_translate.add_argument(
+        "--provider",
+        default=None,
+        choices=PROVIDER_NAMES,
+        help="LLM provider (default: $TRANSLATOR_PROVIDER or openai)",
+    )
+    p_translate.add_argument("--model", default=None, help="Override model string for the provider")
     p_translate.set_defaults(func=_cmd_translate)
 
     p_gui = sub.add_parser("gui", help="Open the queue manager GUI")

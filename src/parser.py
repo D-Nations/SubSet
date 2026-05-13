@@ -1,7 +1,7 @@
 import re
 from pathlib import Path
 
-from .models import Cue
+from src.models import Cue
 
 
 def parse_srt(input_file: str) -> list[Cue]:
