@@ -2135,7 +2135,6 @@ dependencies = [
     { name = "pycountry" },
     { name = "pydantic-ai" },
     { name = "python-dotenv" },
-    { name = "tqdm" },
 ]
 
 [package.dev-dependencies]
@@ -2152,7 +2151,6 @@ requires-dist = [
     { name = "pycountry", specifier = ">=26.2.16" },
     { name = "pydantic-ai", specifier = ">=1.0.0" },
     { name = "python-dotenv", specifier = ">=1.0.0" },
-    { name = "tqdm", specifier = ">=4.67.3" },
 ]
 
 [package.metadata.requires-dev]

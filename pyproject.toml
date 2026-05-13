@@ -8,7 +8,6 @@ dependencies = [
     "pycountry>=26.2.16",
     "pydantic-ai>=1.0.0",
     "python-dotenv>=1.0.0",
-    "tqdm>=4.67.3",
 ]
 
 [dependency-groups]

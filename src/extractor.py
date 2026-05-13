@@ -21,9 +21,10 @@ def list_subtitle_streams(video_path: str | Path) -> list[dict]:
     result = subprocess.run(
         ["ffprobe", "-v", "quiet", "-print_format", "json", "-show_streams", "-select_streams", "s", str(video_path)],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
     )
-    if result.returncode != 0:
+    if result.returncode != 0 or not result.stdout:
         return []
     streams = json.loads(result.stdout).get("streams", [])
     return [s for s in streams if s.get("codec_name") in TEXT_CODECS]
