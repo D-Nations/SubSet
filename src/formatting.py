@@ -1,7 +1,7 @@
 from collections.abc import Callable
 
-from .models import CueGroup
-from .text import clean_translation, strip_tags
+from src.models import CueGroup
+from src.text import clean_translation, strip_tags
 
 
 def split_score(text: str, position: int) -> int:

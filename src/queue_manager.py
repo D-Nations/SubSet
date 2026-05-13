@@ -1,7 +1,12 @@
+import logging
 import json
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
+
+from src.constants import VIDEO_EXTENSIONS
+
+_log = logging.getLogger("subset")
 
 
 @dataclass
@@ -11,6 +16,10 @@ class QueueEntry:
     target_lang: str
     status: str = "pending"  # pending | running | done | error
     error: str = ""
+    source_type: str = "srt"  # srt | video
+    subtitle_stream: int = 0  # stream index used when source_type == "video"
+    output_format: str = "srt"
+    enabled: bool = True
 
 
 class QueueManager:
@@ -18,18 +27,38 @@ class QueueManager:
         self.queue_file = queue_file
         self.entries: list[QueueEntry] = []
 
-    def add_directory(self, directory: str | Path, target_lang: str = "ja", recursive: bool = True) -> list[QueueEntry]:
+    def add_directory(
+        self,
+        directory: str | Path,
+        target_lang: str = "ja",
+        recursive: bool = True,
+        output_format: str = "srt",
+    ) -> list[QueueEntry]:
         dir_path = Path(directory)
-        pattern = "**/*.srt" if recursive else "*.srt"
+        glob = "**/*" if recursive else "*"
         existing = {e.input_file for e in self.entries}
         added: list[QueueEntry] = []
 
-        for srt in sorted(dir_path.glob(pattern)):
-            key = str(srt)
+        for path in sorted(dir_path.glob(glob)):
+            if not path.is_file():
+                continue
+            key = str(path)
             if key in existing:
                 continue
-            output = srt.with_stem(srt.stem + f"_{target_lang}")
-            entry = QueueEntry(input_file=key, output_file=str(output), target_lang=target_lang)
+            ext = path.suffix.lower()
+
+            if ext in VIDEO_EXTENSIONS:
+                output = path.with_name(f"{path.stem}.{target_lang}.{output_format}")
+                entry = QueueEntry(
+                    input_file=key,
+                    output_file=str(output),
+                    target_lang=target_lang,
+                    source_type="video",
+                    output_format=output_format,
+                )
+            else:
+                continue
+
             self.entries.append(entry)
             added.append(entry)
             existing.add(key)
@@ -41,7 +70,7 @@ class QueueManager:
             del self.entries[index]
 
     def pending(self) -> list[QueueEntry]:
-        return [e for e in self.entries if e.status == "pending"]
+        return [e for e in self.entries if e.status == "pending" and e.enabled]
 
     def save(self) -> None:
         self.queue_file.write_text(
@@ -55,19 +84,67 @@ class QueueManager:
         data = json.loads(self.queue_file.read_text(encoding="utf-8"))
         self.entries = [QueueEntry(**item) for item in data]
 
-    def run(self, on_progress: Callable[[QueueEntry, int, int], None] | None = None) -> None:
-        from .translation import translate_srt
+    def run(
+        self,
+        on_progress: Callable[[QueueEntry, int, int], None] | None = None,
+        on_sub_progress: Callable[[QueueEntry, int, int, int, int], None] | None = None,
+        remux: bool = False,
+    ) -> None:
+        from src.extractor import extract_subtitles, remux_subtitles
+        from src.translation import translate_srt
 
         pending = self.pending()
+        total = len(pending)
         for i, entry in enumerate(pending):
             entry.status = "running"
             if on_progress:
-                on_progress(entry, i, len(pending))
+                on_progress(entry, i, total)
+            _log.info("[%d/%d] Starting: %s", i + 1, total, entry.input_file)
+
+            def make_sub_cb(e: QueueEntry, idx: int) -> Callable[[int, int], None]:
+                def cb(done: int, total_batches: int) -> None:
+                    if on_sub_progress:
+                        on_sub_progress(e, idx, total, done, total_batches)
+
+                return cb
+
             try:
-                translate_srt(entry.input_file, entry.output_file, target_lang=entry.target_lang)
+                if entry.source_type == "video":
+                    srt = extract_subtitles(entry.input_file, entry.subtitle_stream)
+                    if srt is None:
+                        raise RuntimeError("Subtitle extraction failed — no text subtitles found or ffmpeg error")
+                    try:
+                        translate_srt(
+                            str(srt),
+                            entry.output_file,
+                            target_lang=entry.target_lang,
+                            on_progress=make_sub_cb(entry, i),
+                        )
+                    finally:
+                        srt.unlink(missing_ok=True)
+                else:
+                    translate_srt(
+                        entry.input_file,
+                        entry.output_file,
+                        target_lang=entry.target_lang,
+                        on_progress=make_sub_cb(entry, i),
+                    )
+                if remux and entry.source_type == "video":
+                    import pycountry
+
+                    lang = pycountry.languages.get(alpha_2=entry.target_lang)
+                    iso3 = lang.alpha_3 if lang and hasattr(lang, "alpha_3") else entry.target_lang
+                    remuxed = remux_subtitles(entry.input_file, entry.output_file, iso3)
+                    _log.info("Remuxed: %s", remuxed)
                 entry.status = "done"
+                entry.enabled = False
+                _log.info("Done: %s", entry.output_file)
             except Exception as exc:  # noqa: BLE001
                 entry.status = "error"
                 entry.error = str(exc)
+                _log.error("Failed: %s\n%s", entry.input_file, exc, exc_info=True)
+                out = Path(entry.output_file)
+                if out.exists():
+                    out.unlink()
             if on_progress:
-                on_progress(entry, i + 1, len(pending))
+                on_progress(entry, i + 1, total)

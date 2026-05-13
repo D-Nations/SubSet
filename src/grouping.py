@@ -1,7 +1,7 @@
 import re
 
-from .models import Cue, CueInfo, CueGroup, END_PUNCTUATION, TAG_RE
-from .text import is_full_italic, join_source_lines, normalize_spaces, strip_tags
+from src.models import Cue, CueInfo, CueGroup, END_PUNCTUATION, TAG_RE
+from src.text import is_full_italic, join_source_lines, normalize_spaces, strip_tags
 
 CONTINUATION_STARTERS = {
     "a",
