@@ -1,0 +1,39 @@
+[project]
+name = "subset"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "deep-translator>=1.11.4",
+    "tqdm>=4.67.3",
+]
+
+[dependency-groups]
+dev = [
+    "pre-commit-hooks>=6.0.0",
+    "prek>=0.3.10",
+    "pytest>=9.0.3",
+    "ruff>=0.15.11",
+    "ty>=0.0.32",
+]
+
+[project.scripts]
+subset = "subset.cli:main"
+
+[tool.uv]
+package = false
+
+[tool.ty.environment]
+python = ".venv"
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+ignore = []
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = []
