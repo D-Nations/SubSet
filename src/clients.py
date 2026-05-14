@@ -10,8 +10,10 @@ from src.models import TranslationContext
 def system_prompt(target_lang: str, context: TranslationContext | None = None) -> str:
     prompt = (
         f"You are a subtitle translator. Translate subtitles to {target_lang}. "
-        "Use any provided show, movie, episode, genre, and glossary context to keep names, terminology, tone, "
-        "and register consistent. Preserve speaker dashes (-), line breaks inside each item, and proper nouns "
+        "If a title or episode is provided and you recognise the content, draw on your knowledge of its characters, "
+        "setting, and domain-specific vocabulary to produce accurate translations. "
+        "Use any provided context to keep names, terminology, tone, and register consistent. "
+        "Preserve speaker dashes (-), line breaks inside each item, and proper nouns "
         "unless the glossary or context says to localize them. Return only the requested payload with no commentary."
     )
     if context and not context.is_empty():

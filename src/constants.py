@@ -24,6 +24,15 @@ PROVIDERS: dict[str, tuple[str, str, str]] = {
     "groq": ("GROQ_API_KEY", "GROQ_MODEL", "groq:llama-3.3-70b-versatile"),
     "grok": ("XAI_API_KEY", "GROK_MODEL", "xai:grok-3-mini-fast"),
 }
+
+# Max output tokens for each provider's default model.
+MODEL_OUTPUT_TOKENS: dict[str, int] = {
+    "openai": 16384,  # gpt-4o-mini
+    "anthropic": 8192,  # claude-haiku-4-5
+    "gemini": 8192,  # gemini-2.0-flash
+    "groq": 8192,  # llama-3.3-70b-versatile
+    "grok": 8192,  # grok-3-mini-fast
+}
 PROVIDER_NAMES: list[str] = list(PROVIDERS)
 VIDEO_EXTENSIONS: set[str] = {".mkv", ".mp4"}
 

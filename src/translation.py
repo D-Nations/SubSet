@@ -8,7 +8,7 @@ from typing import Any
 from dotenv import load_dotenv
 
 from src.clients import TranslationClient, get_client
-from src.constants import DEFAULT_TARGET_LANG
+from src.constants import DEFAULT_TARGET_LANG, MODEL_OUTPUT_TOKENS
 from src.formatting import format_group_output
 from src.grouping import build_cue_info, build_groups
 from src.models import CueGroup, TranslationContext
@@ -129,33 +129,34 @@ def _translate_group_batch(batch: Sequence[tuple[int, CueGroup]], client: Transl
     return _parse_group_translations(response, expected_ids)
 
 
+def _auto_batch_size(groups: list[CueGroup], token_budget: int) -> int:
+    avg_chars = sum(len(strip_tags(g.source_text)) for g in groups) / len(groups)
+    tokens_per_group = max(1, avg_chars / 4) + 12  # +12 for JSON structure overhead per item
+    return max(10, min(int(token_budget / tokens_per_group), 500))
+
+
 def translate_groups(
     groups: list[CueGroup],
     client: TranslationClient,
     on_batch: Callable[[int, int], None] | None = None,
-    fallback_batch_size: int = 25,
+    batch_size: int = 100,
 ) -> list[str]:
     if not groups:
         return []
 
     all_groups = list(enumerate(groups))
-    try:
-        translations = _translate_group_batch(all_groups, client)
+    chunks = [all_groups[i : i + batch_size] for i in range(0, len(all_groups), batch_size)]
+    translations: dict[int, str] = {}
+
+    for chunk_index, chunk in enumerate(chunks, start=1):
+        try:
+            translations.update(_translate_group_batch(chunk, client))
+        except Exception as exc:  # noqa: BLE001
+            _log.warning("Chunk translation failed; falling back to individual groups: %s", exc)
+            for group_id, group in chunk:
+                translations[group_id] = _translate_one(group.source_text, client)
         if on_batch:
-            on_batch(1, 1)
-    except Exception as exc:  # noqa: BLE001
-        _log.warning("Whole-file translation failed; falling back to chunked translation: %s", exc)
-        translations = {}
-        chunks = [all_groups[i : i + fallback_batch_size] for i in range(0, len(all_groups), fallback_batch_size)]
-        for chunk_index, chunk in enumerate(chunks, start=1):
-            try:
-                translations.update(_translate_group_batch(chunk, client))
-            except Exception as chunk_exc:  # noqa: BLE001
-                _log.warning("Chunk translation failed; falling back to individual groups: %s", chunk_exc)
-                for group_id, group in chunk:
-                    translations[group_id] = _translate_one(group.source_text, client)
-            if on_batch:
-                on_batch(chunk_index, len(chunks))
+            on_batch(chunk_index, len(chunks))
 
     return [translations[group_id] for group_id in range(len(groups))]
 
@@ -175,7 +176,10 @@ def translate_srt(
 
     cues = [build_cue_info(cue) for cue in parse_srt(input_file)]
     groups = build_groups(cues)
-    translated_groups = translate_groups(groups, client, on_batch=on_progress)
+    token_budget = MODEL_OUTPUT_TOKENS.get(_provider, 8192)
+    translated_groups = translate_groups(
+        groups, client, on_batch=on_progress, batch_size=_auto_batch_size(groups, token_budget)
+    )
     translation_cache = {
         group.source_text: translated for group, translated in zip(groups, translated_groups) if group.source_text
     }

@@ -55,6 +55,7 @@ class App(tk.Tk):
         self._manager = QueueManager()
         self._msg_queue: Queue = Queue()
         self._context = TranslationContext()
+        self._file_progress: dict[str, float] = {}
 
         self._build_ui()
         self._poll()
@@ -237,22 +238,49 @@ class App(tk.Tk):
         dlg.wait_window()
         return result[0]
 
+    @staticmethod
+    def _make_progress_bar(fraction: float, width: int = 14) -> str:
+        filled = round(fraction * width)
+        return f"[{'█' * filled}{'░' * (width - filled)}] {fraction:.0%}"
+
+    def _make_info(self, entry: QueueEntry) -> str:
+        icon = _STATUS_ICONS.get(entry.status, "?")
+        in_path = Path(entry.input_file)
+        out_path = Path(entry.output_file)
+        out_display = f"...\\{out_path.name}" if out_path.parent == in_path.parent else str(out_path)
+
+        if entry.status == QUEUE_STATUS_RUNNING:
+            frac = self._file_progress.get(entry.input_file, 0.0)
+            bar = self._make_progress_bar(frac)
+            info = f"{icon}  {bar}  {in_path.name}  →  {out_display}"
+        else:
+            info = f"{icon}  {in_path.name}  →  {out_display}"
+
+        if not entry.context.is_empty():
+            context_label = entry.context.title or entry.context.episode or entry.context.genre or "context"
+            info += f"  [{context_label}]"
+        return info
+
+    def _update_entry_row(self, entry: QueueEntry) -> None:
+        try:
+            i = self._manager.entries.index(entry)
+        except ValueError:
+            return
+        iid = str(i)
+        if self._tree.exists(iid):
+            self._tree.set(iid, "info", self._make_info(entry))
+
     def _refresh(self) -> None:
         selected = set(self._tree.selection())
         self._tree.delete(*self._tree.get_children())
         for i, entry in enumerate(self._manager.entries):
             check = "☑" if entry.enabled else "☐"
-            icon = _STATUS_ICONS.get(entry.status, "?")
-            in_path = Path(entry.input_file)
             out_path = Path(entry.output_file)
-            out_display = f"...\\{out_path.name}" if out_path.parent == in_path.parent else str(out_path)
-            info = f"{icon}  {in_path.name}  →  {out_display}"
-            if not entry.context.is_empty():
-                context_label = entry.context.title or entry.context.episode or entry.context.genre or "context"
-                info += f"  [{context_label}]"
             subs = "✓" if out_path.exists() else ""
             tag = entry.status if entry.status in _STATUS_COLORS and _STATUS_COLORS[entry.status] else ""
-            self._tree.insert("", tk.END, iid=str(i), values=(check, subs, info), tags=(tag,) if tag else ())
+            self._tree.insert(
+                "", tk.END, iid=str(i), values=(check, subs, self._make_info(entry)), tags=(tag,) if tag else ()
+            )
         for iid in selected:
             if self._tree.exists(iid):
                 self._tree.selection_add(iid)
@@ -495,9 +523,7 @@ class App(tk.Tk):
                 self._msg_queue.put(("progress", entry, done, total))
 
             def on_sub_progress(entry: QueueEntry, file_idx: int, file_total: int, done: int, total: int) -> None:
-                if file_total > 0 and total > 0:
-                    pct = (file_idx + done / total) / file_total * 100
-                    self._msg_queue.put(("sub_progress", entry, pct, file_total))
+                self._msg_queue.put(("sub_progress", entry, done, total, file_idx, file_total))
 
             self._manager.run(on_progress=on_progress, on_sub_progress=on_sub_progress, remux=self._remux_var.get())
             self._msg_queue.put(("done", None, len(self._manager.entries), len(self._manager.entries)))
@@ -508,18 +534,27 @@ class App(tk.Tk):
         try:
             while True:
                 msg = self._msg_queue.get_nowait()
-                kind, entry, done, total = msg
+                kind = msg[0]
                 if kind == "sub_progress":
-                    self._progress_var.set(done)  # done = pct float
-                elif kind == "progress":
-                    self._progress_var.set(done / total * 100 if total else 0)
-                    self._status_var.set(f"[{done}/{total}] {entry.input_file}")
-                    self._refresh()
-                elif kind == "done":
-                    self._progress_var.set(100)
-                    self._status_var.set(f"Done — {done} file(s) translated.")
-                    self._start_btn.state(["!disabled"])
-                    self._refresh()
+                    _, entry, done, total, file_idx, file_total = msg
+                    self._file_progress[entry.input_file] = done / total if total else 0.0
+                    if file_total > 0 and total > 0:
+                        self._progress_var.set((file_idx + done / total) / file_total * 100)
+                    self._update_entry_row(entry)
+                else:
+                    _, entry, done, total = msg
+                    if kind == "progress":
+                        if entry and entry.status == QUEUE_STATUS_RUNNING:
+                            self._file_progress[entry.input_file] = 0.0
+                        self._progress_var.set(done / total * 100 if total else 0)
+                        self._status_var.set(f"[{done}/{total}] {entry.input_file}" if entry else "")
+                        self._refresh()
+                    elif kind == "done":
+                        self._file_progress.clear()
+                        self._progress_var.set(100)
+                        self._status_var.set(f"Done — {done} file(s) translated.")
+                        self._start_btn.state(["!disabled"])
+                        self._refresh()
         except Empty:
             pass
         self.after(100, self._poll)

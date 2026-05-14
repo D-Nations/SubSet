@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -18,6 +19,32 @@ from src.constants import (
 from src.models import TranslationContext
 
 _log = logging.getLogger("subset")
+
+_EPISODE_RE = re.compile(
+    r"^(?P<title>.+?)"
+    r"[.\s_-]+"
+    r"(?:"
+    r"[Ss](?P<s1>\d+)[Ee](?P<e1>\d+)"  # S01E02
+    r"|(?P<s2>\d+)[xX](?P<e2>\d+)"  # 01x02
+    r")",
+    re.IGNORECASE,
+)
+_MOVIE_RE = re.compile(r"^(?P<title>.+?)[.\s_]+\((?P<year>\d{4})\)", re.IGNORECASE)
+
+
+def _parse_media_filename(path: Path) -> TranslationContext:
+    name = path.stem
+    m = _EPISODE_RE.match(name)
+    if m:
+        title = re.sub(r"[._]", " ", m.group("title")).strip(" -")
+        s = int(m.group("s1") or m.group("s2") or 0)
+        e = int(m.group("e1") or m.group("e2") or 0)
+        return TranslationContext(title=title, episode=f"S{s:02d}E{e:02d}")
+    m = _MOVIE_RE.match(name)
+    if m:
+        title = re.sub(r"[._]", " ", m.group("title")).strip(" -")
+        return TranslationContext(title=title, content_type="movie")
+    return TranslationContext(title=re.sub(r"[._]", " ", name).strip(" -"))
 
 
 @dataclass
@@ -74,7 +101,7 @@ class QueueManager:
                     target_lang=target_lang,
                     source_type=SOURCE_TYPE_VIDEO,
                     output_format=output_format,
-                    context=context or TranslationContext(),
+                    context=context if context and not context.is_empty() else _parse_media_filename(path),
                 )
             else:
                 continue
