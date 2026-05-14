@@ -1,11 +1,21 @@
-import logging
 import json
+import logging
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from src.constants import VIDEO_EXTENSIONS
-from src.context import TranslationContext
+from src.constants import (
+    DEFAULT_QUEUE_FILE,
+    DEFAULT_TARGET_LANG,
+    QUEUE_STATUS_DONE,
+    QUEUE_STATUS_ERROR,
+    QUEUE_STATUS_PENDING,
+    QUEUE_STATUS_RUNNING,
+    SOURCE_TYPE_SRT,
+    SOURCE_TYPE_VIDEO,
+    VIDEO_EXTENSIONS,
+)
+from src.models import TranslationContext
 
 _log = logging.getLogger("subset")
 
@@ -15,30 +25,30 @@ class QueueEntry:
     input_file: str
     output_file: str
     target_lang: str
-    status: str = "pending"  # pending | running | done | error
+    status: str = QUEUE_STATUS_PENDING
     error: str = ""
-    source_type: str = "srt"  # srt | video
+    source_type: str = SOURCE_TYPE_SRT
     subtitle_stream: int = 0  # stream index used when source_type == "video"
     output_format: str = "srt"
     enabled: bool = True
     context: TranslationContext = field(default_factory=TranslationContext)
 
     @classmethod
-    def from_dict(cls, item: dict) -> "QueueEntry":
+    def from_dict(cls, item: dict) -> QueueEntry:
         data = item.copy()
         data["context"] = TranslationContext.from_mapping(data.get("context"))
         return cls(**data)
 
 
 class QueueManager:
-    def __init__(self, queue_file: Path = Path("queue.json")):
+    def __init__(self, queue_file: Path = Path(DEFAULT_QUEUE_FILE)):
         self.queue_file = queue_file
         self.entries: list[QueueEntry] = []
 
     def add_directory(
         self,
         directory: str | Path,
-        target_lang: str = "ja",
+        target_lang: str = DEFAULT_TARGET_LANG,
         recursive: bool = True,
         output_format: str = "srt",
         context: TranslationContext | None = None,
@@ -62,7 +72,7 @@ class QueueManager:
                     input_file=key,
                     output_file=str(output),
                     target_lang=target_lang,
-                    source_type="video",
+                    source_type=SOURCE_TYPE_VIDEO,
                     output_format=output_format,
                     context=context or TranslationContext(),
                 )
@@ -80,7 +90,7 @@ class QueueManager:
             del self.entries[index]
 
     def pending(self) -> list[QueueEntry]:
-        return [e for e in self.entries if e.status == "pending" and e.enabled]
+        return [e for e in self.entries if e.status == QUEUE_STATUS_PENDING and e.enabled]
 
     def save(self) -> None:
         self.queue_file.write_text(
@@ -106,7 +116,7 @@ class QueueManager:
         pending = self.pending()
         total = len(pending)
         for i, entry in enumerate(pending):
-            entry.status = "running"
+            entry.status = QUEUE_STATUS_RUNNING
             if on_progress:
                 on_progress(entry, i, total)
             _log.info("[%d/%d] Starting: %s", i + 1, total, entry.input_file)
@@ -119,7 +129,7 @@ class QueueManager:
                 return cb
 
             try:
-                if entry.source_type == "video":
+                if entry.source_type == SOURCE_TYPE_VIDEO:
                     srt = extract_subtitles(entry.input_file, entry.subtitle_stream)
                     if srt is None:
                         raise RuntimeError("Subtitle extraction failed — no text subtitles found or ffmpeg error")
@@ -141,18 +151,18 @@ class QueueManager:
                         context=entry.context,
                         on_progress=make_sub_cb(entry, i),
                     )
-                if remux and entry.source_type == "video":
+                if remux and entry.source_type == SOURCE_TYPE_VIDEO:
                     import pycountry
 
                     lang = pycountry.languages.get(alpha_2=entry.target_lang)
                     iso3 = lang.alpha_3 if lang and hasattr(lang, "alpha_3") else entry.target_lang
                     remuxed = remux_subtitles(entry.input_file, entry.output_file, iso3)
                     _log.info("Remuxed: %s", remuxed)
-                entry.status = "done"
+                entry.status = QUEUE_STATUS_DONE
                 entry.enabled = False
                 _log.info("Done: %s", entry.output_file)
             except Exception as exc:  # noqa: BLE001
-                entry.status = "error"
+                entry.status = QUEUE_STATUS_ERROR
                 entry.error = str(exc)
                 _log.error("Failed: %s\n%s", entry.input_file, exc, exc_info=True)
                 out = Path(entry.output_file)

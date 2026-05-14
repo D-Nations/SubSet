@@ -4,12 +4,12 @@ from typing import Protocol
 from pydantic_ai import Agent
 
 from src.constants import PROVIDERS
-from src.context import TranslationContext
+from src.models import TranslationContext
 
 
 def system_prompt(target_lang: str, context: TranslationContext | None = None) -> str:
     prompt = (
-        f"You are a subtitle translator. Translate subtitles from English to {target_lang}. "
+        f"You are a subtitle translator. Translate subtitles to {target_lang}. "
         "Use any provided show, movie, episode, genre, and glossary context to keep names, terminology, tone, "
         "and register consistent. Preserve speaker dashes (-), line breaks inside each item, and proper nouns "
         "unless the glossary or context says to localize them. Return only the requested payload with no commentary."
@@ -31,9 +31,6 @@ class LLMClient:
 
     def translate(self, text: str) -> str:
         return self._agent.run_sync(text).output
-
-
-PROVIDER_NAMES: list[str] = list(PROVIDERS)
 
 
 def get_client(

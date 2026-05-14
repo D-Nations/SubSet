@@ -1,7 +1,7 @@
 import argparse
 
-from src.clients import PROVIDER_NAMES
-from src.context import TranslationContext
+from src.constants import DEFAULT_QUEUE_FILE, DEFAULT_TARGET_LANG, PROVIDER_NAMES
+from src.models import TranslationContext
 from src.queue_manager import QueueManager
 from src.translation import translate_srt
 
@@ -64,7 +64,7 @@ def main() -> None:
     p_translate = sub.add_parser("translate", help="Translate a single SRT file")
     p_translate.add_argument("input_file")
     p_translate.add_argument("output_file")
-    p_translate.add_argument("--target-lang", default="ja")
+    p_translate.add_argument("--target-lang", default=DEFAULT_TARGET_LANG)
     p_translate.add_argument(
         "--provider",
         default=None,
@@ -86,7 +86,7 @@ def main() -> None:
     p_gui.set_defaults(func=_cmd_gui)
 
     p_queue = sub.add_parser("run-queue", help="Run a saved queue file headlessly")
-    p_queue.add_argument("queue_file", nargs="?", default="queue.json")
+    p_queue.add_argument("queue_file", nargs="?", default=DEFAULT_QUEUE_FILE)
     p_queue.set_defaults(func=_cmd_run_queue)
 
     args = parser.parse_args()

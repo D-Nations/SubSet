@@ -1,6 +1,6 @@
 import re
 
-from src.models import FULL_ITALIC_RE, TAG_RE
+from src.constants import FULL_ITALIC_RE, TAG_RE
 
 
 def strip_tags(text: str) -> str:

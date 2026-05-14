@@ -1,71 +1,6 @@
-import re
-
-from src.models import Cue, CueInfo, CueGroup, END_PUNCTUATION, TAG_RE
+from src.constants import END_PUNCTUATION, TAG_RE
+from src.models import Cue, CueGroup, CueInfo
 from src.text import is_full_italic, join_source_lines, normalize_spaces, strip_tags
-
-CONTINUATION_STARTERS = {
-    "a",
-    "an",
-    "and",
-    "as",
-    "at",
-    "because",
-    "be",
-    "been",
-    "being",
-    "but",
-    "by",
-    "for",
-    "from",
-    "have",
-    "has",
-    "had",
-    "he",
-    "her",
-    "him",
-    "his",
-    "how",
-    "i",
-    "if",
-    "in",
-    "is",
-    "it",
-    "its",
-    "like",
-    "me",
-    "my",
-    "of",
-    "on",
-    "or",
-    "our",
-    "she",
-    "than",
-    "that",
-    "the",
-    "their",
-    "them",
-    "there",
-    "these",
-    "they",
-    "this",
-    "those",
-    "to",
-    "us",
-    "was",
-    "we",
-    "were",
-    "what",
-    "when",
-    "where",
-    "which",
-    "who",
-    "why",
-    "will",
-    "with",
-    "would",
-    "you",
-    "your",
-}
 
 
 def build_cue_info(cue: Cue) -> CueInfo:
@@ -92,11 +27,6 @@ def build_cue_info(cue: Cue) -> CueInfo:
     )
 
 
-def first_word(text: str) -> str:
-    words = re.findall(r"[A-Za-z']+", text)
-    return words[0].lower() if words else ""
-
-
 def looks_incomplete(text: str) -> bool:
     stripped = text.strip()
     if not stripped:
@@ -116,14 +46,7 @@ def should_merge(prev: CueInfo, nxt: CueInfo) -> bool:
     if not prev.plain_text or not nxt.plain_text:
         return False
 
-    next_first = first_word(nxt.plain_text)
-    next_starts_lower = nxt.plain_text[:1].islower()
-    prev_incomplete = looks_incomplete(prev.plain_text)
-
-    if prev_incomplete and next_starts_lower:
-        return True
-
-    return bool(prev_incomplete and next_first in CONTINUATION_STARTERS)
+    return bool(looks_incomplete(prev.plain_text) and nxt.plain_text[:1].islower())
 
 
 def build_groups(cues: list[CueInfo], max_group_size: int = 4) -> list[CueGroup]:

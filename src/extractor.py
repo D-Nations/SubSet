@@ -23,6 +23,7 @@ def list_subtitle_streams(video_path: str | Path) -> list[dict]:
         capture_output=True,
         encoding="utf-8",
         errors="replace",
+        check=False,
     )
     if result.returncode != 0 or not result.stdout:
         return []
@@ -54,6 +55,7 @@ def remux_subtitles(video_path: str | Path, subtitle_path: str | Path, lang_iso3
             str(output),
         ],
         capture_output=True,
+        check=False,
     )
     if result.returncode != 0:
         raise RuntimeError(f"Remux failed: {result.stderr.decode(errors='replace')}")
@@ -72,6 +74,7 @@ def extract_subtitles(video_path: str | Path, stream_index: int = 0) -> Path | N
     result = subprocess.run(
         ["ffmpeg", "-i", str(video), "-map", f"0:{stream_index}", "-c:s", "srt", "-y", str(output)],
         capture_output=True,
+        check=False,
     )
 
     if result.returncode == 0 and output.exists() and output.stat().st_size > 0:

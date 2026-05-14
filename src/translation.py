@@ -8,10 +8,10 @@ from typing import Any
 from dotenv import load_dotenv
 
 from src.clients import TranslationClient, get_client
-from src.context import TranslationContext
+from src.constants import DEFAULT_TARGET_LANG
 from src.formatting import format_group_output
 from src.grouping import build_cue_info, build_groups
-from src.models import CueGroup
+from src.models import CueGroup, TranslationContext
 from src.parser import parse_srt
 from src.text import clean_translation, strip_tags
 
@@ -81,12 +81,12 @@ def _parse_group_translations(response: str, expected_ids: Sequence[int]) -> dic
         return {group_id: clean_translation(str(text)) for group_id, text in zip(expected_ids, data)}
 
     if not isinstance(data, list):
-        raise ValueError("LLM JSON must be a list or object with translations.")
+        raise TypeError("LLM JSON must be a list or object with translations.")
 
     parsed: dict[int, str] = {}
     for item in data:
         if not isinstance(item, dict):
-            raise ValueError("Translation item must be an object.")
+            raise TypeError("Translation item must be an object.")
         group_id, translation = _translation_from_item(item)
         parsed[group_id] = clean_translation(translation)
 
@@ -163,7 +163,7 @@ def translate_groups(
 def translate_srt(
     input_file: str,
     output_file: str,
-    target_lang: str = "ja",
+    target_lang: str = DEFAULT_TARGET_LANG,
     provider: str | None = None,
     model: str | None = None,
     context: TranslationContext | None = None,

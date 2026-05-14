@@ -1,6 +1,6 @@
 import json
 
-from src.context import TranslationContext
+from src.models import TranslationContext
 from src.translation import _parse_group_translations, translate_srt
 
 

@@ -7,14 +7,29 @@ from tkinter import filedialog, messagebox, ttk
 
 import pycountry
 
-from src.constants import OUTPUT_FORMATS, PROVIDERS, SPECIAL_TRACK_KEYWORDS
-from src.context import TranslationContext
+from src.constants import (
+    DEFAULT_SOURCE_LANG,
+    DEFAULT_TARGET_LANG,
+    OUTPUT_FORMATS,
+    PROVIDERS,
+    QUEUE_STATUS_DONE,
+    QUEUE_STATUS_ERROR,
+    QUEUE_STATUS_PENDING,
+    QUEUE_STATUS_RUNNING,
+    SPECIAL_TRACK_KEYWORDS,
+)
+from src.models import TranslationContext
 from src.extractor import check_ffmpeg, list_subtitle_streams
 from src.log import LOG_FILE, setup_logging
 from src.queue_manager import QueueEntry, QueueManager
 
-_STATUS_ICONS = {"pending": "⏳", "running": "▶", "done": "✓", "error": "✗"}
-_STATUS_COLORS = {"done": "green", "error": "red", "running": "blue", "pending": ""}
+_STATUS_ICONS = {QUEUE_STATUS_PENDING: "⏳", QUEUE_STATUS_RUNNING: "▶", QUEUE_STATUS_DONE: "✓", QUEUE_STATUS_ERROR: "✗"}
+_STATUS_COLORS = {
+    QUEUE_STATUS_DONE: "green",
+    QUEUE_STATUS_ERROR: "red",
+    QUEUE_STATUS_RUNNING: "blue",
+    QUEUE_STATUS_PENDING: "",
+}
 
 # (display_label, alpha_2) sorted by language name
 _LANGUAGES: list[tuple[str, str]] = sorted(
@@ -53,7 +68,7 @@ class App(tk.Tk):
         ttk.Button(toolbar, text="Context", command=self._edit_context).pack(side=tk.LEFT, padx=2)
         ttk.Separator(toolbar, orient=tk.VERTICAL).pack(side=tk.LEFT, padx=6, fill=tk.Y)
         ttk.Label(toolbar, text="Lang:").pack(side=tk.LEFT)
-        self._lang_var = tk.StringVar(value=_LANG_BY_CODE.get("ja", _LANG_LABELS[0]))
+        self._lang_var = tk.StringVar(value=_LANG_BY_CODE.get(DEFAULT_TARGET_LANG, _LANG_LABELS[0]))
         self._lang_combo = ttk.Combobox(
             toolbar,
             textvariable=self._lang_var,
@@ -65,7 +80,7 @@ class App(tk.Tk):
         self._lang_combo.bind("<<ComboboxSelected>>", self._on_lang_selected)
         ttk.Separator(toolbar, orient=tk.VERTICAL).pack(side=tk.LEFT, padx=6, fill=tk.Y)
         ttk.Label(toolbar, text="Src:").pack(side=tk.LEFT)
-        self._src_lang_var = tk.StringVar(value=_LANG_BY_CODE.get("en", _LANG_LABELS[0]))
+        self._src_lang_var = tk.StringVar(value=_LANG_BY_CODE.get(DEFAULT_SOURCE_LANG, _LANG_LABELS[0]))
         self._src_lang_combo = ttk.Combobox(
             toolbar,
             textvariable=self._src_lang_var,

@@ -1,3 +1,21 @@
+import re
+
+TAG_RE = re.compile(r"<[^>]+>")
+FULL_ITALIC_RE = re.compile(r"^\s*<i>(.*)</i>\s*$", re.DOTALL)
+END_PUNCTUATION = {".", "!", "?", '"', "”"}
+
+QUEUE_STATUS_PENDING = "pending"
+QUEUE_STATUS_RUNNING = "running"
+QUEUE_STATUS_DONE = "done"
+QUEUE_STATUS_ERROR = "error"
+
+SOURCE_TYPE_SRT = "srt"
+SOURCE_TYPE_VIDEO = "video"
+
+DEFAULT_TARGET_LANG = "ja"
+DEFAULT_SOURCE_LANG = "en"
+DEFAULT_QUEUE_FILE = "queue.json"
+
 PROVIDERS: dict[str, tuple[str, str, str]] = {
     #              (api_key_env,          model_env,          default_model)
     "openai": ("OPENAI_API_KEY", "OPENAI_MODEL", "openai:gpt-4o-mini"),
@@ -6,7 +24,7 @@ PROVIDERS: dict[str, tuple[str, str, str]] = {
     "groq": ("GROQ_API_KEY", "GROQ_MODEL", "groq:llama-3.3-70b-versatile"),
     "grok": ("XAI_API_KEY", "GROK_MODEL", "xai:grok-3-mini-fast"),
 }
-
+PROVIDER_NAMES: list[str] = list(PROVIDERS)
 VIDEO_EXTENSIONS: set[str] = {".mkv", ".mp4"}
 
 OUTPUT_FORMATS: list[str] = ["srt"]
