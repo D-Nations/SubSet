@@ -6,7 +6,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from src.constants import (
+    DEFAULT_OUTPUT_FORMAT,
     DEFAULT_QUEUE_FILE,
+    DEFAULT_SOURCE_LANG,
     DEFAULT_TARGET_LANG,
     QUEUE_STATUS_DONE,
     QUEUE_STATUS_ERROR,
@@ -52,11 +54,12 @@ class QueueEntry:
     input_file: str
     output_file: str
     target_lang: str
+    source_lang: str = DEFAULT_SOURCE_LANG
     status: str = QUEUE_STATUS_PENDING
     error: str = ""
     source_type: str = SOURCE_TYPE_SRT
     subtitle_stream: int = 0  # stream index used when source_type == "video"
-    output_format: str = "srt"
+    output_format: str = DEFAULT_OUTPUT_FORMAT
     enabled: bool = True
     context: TranslationContext = field(default_factory=TranslationContext)
 
@@ -76,8 +79,9 @@ class QueueManager:
         self,
         directory: str | Path,
         target_lang: str = DEFAULT_TARGET_LANG,
+        source_lang: str = DEFAULT_SOURCE_LANG,
         recursive: bool = True,
-        output_format: str = "srt",
+        output_format: str = DEFAULT_OUTPUT_FORMAT,
         context: TranslationContext | None = None,
     ) -> list[QueueEntry]:
         dir_path = Path(directory)
@@ -99,6 +103,7 @@ class QueueManager:
                     input_file=key,
                     output_file=str(output),
                     target_lang=target_lang,
+                    source_lang=source_lang,
                     source_type=SOURCE_TYPE_VIDEO,
                     output_format=output_format,
                     context=context if context and not context.is_empty() else _parse_media_filename(path),
@@ -136,6 +141,7 @@ class QueueManager:
         on_progress: Callable[[QueueEntry, int, int], None] | None = None,
         on_sub_progress: Callable[[QueueEntry, int, int, int, int], None] | None = None,
         remux: bool = False,
+        keep_source: bool = False,
     ) -> None:
         from src.extractor import extract_subtitles, remux_subtitles
         from src.translation import translate_srt
@@ -169,7 +175,11 @@ class QueueManager:
                             on_progress=make_sub_cb(entry, i),
                         )
                     finally:
-                        srt.unlink(missing_ok=True)
+                        if keep_source:
+                            dest = srt.with_name(f"{srt.stem}.{entry.source_lang}.srt")
+                            srt.replace(dest)
+                        else:
+                            srt.unlink(missing_ok=True)
                 else:
                     translate_srt(
                         entry.input_file,

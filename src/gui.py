@@ -8,6 +8,7 @@ from tkinter import filedialog, messagebox, ttk
 import pycountry
 
 from src.constants import (
+    DEFAULT_OUTPUT_FORMAT,
     DEFAULT_SOURCE_LANG,
     DEFAULT_TARGET_LANG,
     OUTPUT_FORMATS,
@@ -17,6 +18,7 @@ from src.constants import (
     QUEUE_STATUS_PENDING,
     QUEUE_STATUS_RUNNING,
     SPECIAL_TRACK_KEYWORDS,
+    VIDEO_EXTENSIONS,
 )
 from src.models import TranslationContext
 from src.extractor import check_ffmpeg, list_subtitle_streams
@@ -93,7 +95,7 @@ class App(tk.Tk):
         self._src_lang_combo.bind("<<ComboboxSelected>>", self._on_src_lang_selected)
         ttk.Separator(toolbar, orient=tk.VERTICAL).pack(side=tk.LEFT, padx=6, fill=tk.Y)
         ttk.Label(toolbar, text="Format:").pack(side=tk.LEFT)
-        self._format_var = tk.StringVar(value=OUTPUT_FORMATS[0])
+        self._format_var = tk.StringVar(value=DEFAULT_OUTPUT_FORMAT)
         ttk.Combobox(
             toolbar,
             textvariable=self._format_var,
@@ -112,6 +114,8 @@ class App(tk.Tk):
         )
         self._remux_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(toolbar, text="Remux into container", variable=self._remux_var).pack(side=tk.LEFT, padx=2)
+        self._keep_source_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(toolbar, text="Keep source SRT", variable=self._keep_source_var).pack(side=tk.LEFT, padx=2)
 
         list_frame = ttk.LabelFrame(self, text="Queue", padding=4)
         list_frame.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
@@ -403,8 +407,11 @@ class App(tk.Tk):
         if not directory:
             return
         lang = _LANG_BY_LABEL.get(self._lang_var.get(), "ja")
-        fmt = self._format_var.get() or OUTPUT_FORMATS[0]
-        added = self._manager.add_directory(directory, target_lang=lang, output_format=fmt, context=self._context)
+        fmt = self._format_var.get() or DEFAULT_OUTPUT_FORMAT
+        src_lang = _LANG_BY_LABEL.get(self._src_lang_var.get(), DEFAULT_SOURCE_LANG)
+        added = self._manager.add_directory(
+            directory, target_lang=lang, source_lang=src_lang, output_format=fmt, context=self._context
+        )
 
         video_entries = [e for e in added if e.source_type == "video"]
         if video_entries:
@@ -417,7 +424,6 @@ class App(tk.Tk):
                 self._refresh()
                 return
 
-        src_lang = _LANG_BY_LABEL.get(self._src_lang_var.get(), "en")
         src_iso = _alpha2_to_alpha3(src_lang)
 
         to_remove: list[int] = []
@@ -466,8 +472,15 @@ class App(tk.Tk):
         if final_added:
             self._status_var.set(f"Added {final_added} file(s) from {directory}")
         else:
-            messagebox.showwarning("No files found", f"No .srt or video files found in:\n{directory}")
-            self._status_var.set("No files found")
+            has_eligible = any(p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS for p in Path(directory).rglob("*"))
+            if has_eligible:
+                messagebox.showinfo(
+                    "Already in queue", f"All video files from:\n{directory}\nare already in the queue."
+                )
+                self._status_var.set("Files already in queue")
+            else:
+                messagebox.showwarning("No files found", f"No .srt or video files found in:\n{directory}")
+                self._status_var.set("No files found")
 
     def _remove_selected(self) -> None:
         for iid in reversed(sorted(self._tree.selection(), key=int)):
@@ -525,7 +538,12 @@ class App(tk.Tk):
             def on_sub_progress(entry: QueueEntry, file_idx: int, file_total: int, done: int, total: int) -> None:
                 self._msg_queue.put(("sub_progress", entry, done, total, file_idx, file_total))
 
-            self._manager.run(on_progress=on_progress, on_sub_progress=on_sub_progress, remux=self._remux_var.get())
+            self._manager.run(
+                on_progress=on_progress,
+                on_sub_progress=on_sub_progress,
+                remux=self._remux_var.get(),
+                keep_source=self._keep_source_var.get(),
+            )
             self._msg_queue.put(("done", None, len(self._manager.entries), len(self._manager.entries)))
 
         threading.Thread(target=run, daemon=True).start()

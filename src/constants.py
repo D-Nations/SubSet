@@ -36,7 +36,8 @@ MODEL_OUTPUT_TOKENS: dict[str, int] = {
 PROVIDER_NAMES: list[str] = list(PROVIDERS)
 VIDEO_EXTENSIONS: set[str] = {".mkv", ".mp4"}
 
-OUTPUT_FORMATS: list[str] = ["srt"]
+DEFAULT_OUTPUT_FORMAT = "srt"
+OUTPUT_FORMATS: list[str] = [DEFAULT_OUTPUT_FORMAT]
 
 TEXT_CODECS: set[str] = {
     "subrip",
