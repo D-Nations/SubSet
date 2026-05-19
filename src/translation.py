@@ -218,6 +218,72 @@ def translate_groups(
     return [translations[group_id] for group_id in range(len(groups))]
 
 
+def _build_qa_request(batch: list[tuple[int, str, str]]) -> str:
+    payload = {
+        "pairs": [
+            {"id": group_id, "source": source, "translation": translated} for group_id, source, translated in batch
+        ]
+    }
+    example = {"corrections": [{"id": 0, "translation": "corrected text here"}]}
+    return (
+        "Review the following source/translation subtitle pairs for faithfulness errors.\n"
+        "Return a JSON object containing ONLY pairs that need correction.\n"
+        "Fix only: clear omissions, opposite meaning, wrong polarity of negation or commands, "
+        "inconsistent character names, or formatting artifacts.\n"
+        "Do NOT change style, word choice, or phrasing unless the meaning is wrong.\n"
+        'If no corrections are needed, return: {"corrections": []}\n'
+        "Return only valid JSON with this exact shape:\n"
+        f"{json.dumps(example, ensure_ascii=False)}\n\n"
+        "Input JSON:\n"
+        f"{json.dumps(payload, ensure_ascii=False)}"
+    )
+
+
+def _parse_qa_corrections(response: str) -> dict[int, str]:
+    try:
+        data = _parse_json_response(response)
+    except ValueError, TypeError:
+        return {}
+    if isinstance(data, dict) and "corrections" in data:
+        data = data["corrections"]
+    if not isinstance(data, list):
+        return {}
+    result: dict[int, str] = {}
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        try:
+            group_id, translation = _translation_from_item(item)
+            result[group_id] = clean_translation(translation)
+        except ValueError, KeyError:
+            pass
+    return result
+
+
+def _qa_pass(
+    groups: list[CueGroup],
+    translated: list[str],
+    client: TranslationClient,
+    batch_size: int = 50,
+) -> list[str]:
+    result = list(translated)
+    pairs = [(i, strip_tags(g.source_text), t) for i, (g, t) in enumerate(zip(groups, translated))]
+    chunks = [pairs[i : i + batch_size] for i in range(0, len(pairs), batch_size)]
+    corrections_total = 0
+    for chunk in chunks:
+        try:
+            corrections = _parse_qa_corrections(client.translate(_build_qa_request(chunk)))
+            for group_id, corrected in corrections.items():
+                if 0 <= group_id < len(result):
+                    result[group_id] = corrected
+                    corrections_total += 1
+        except Exception as exc:  # noqa: BLE001
+            _log.warning("QA pass batch failed, skipping: %s", exc)
+    if corrections_total:
+        _log.info("QA pass applied %d correction(s)", corrections_total)
+    return result
+
+
 def _extract_glossary(groups: list[CueGroup], client: TranslationClient) -> str:
     if not groups:
         return ""
@@ -248,6 +314,7 @@ def translate_srt(
     context: TranslationContext | None = None,
     on_progress: Callable[[int, int], None] | None = None,
     glossary_preflight: bool = True,
+    quality_pass: bool = False,
 ) -> None:
     load_dotenv()
     _provider = provider or os.getenv("TRANSLATOR_PROVIDER", "openai")
@@ -266,6 +333,9 @@ def translate_srt(
             client = get_client(_provider, target_lang, _model, ctx)
 
     translated_groups = translate_groups(groups, client, on_batch=on_progress)
+    if quality_pass:
+        _log.info("Running QA pass...")
+        translated_groups = _qa_pass(groups, translated_groups, client)
     translation_cache = {
         group.source_text: translated for group, translated in zip(groups, translated_groups) if group.source_text
     }

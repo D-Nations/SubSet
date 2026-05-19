@@ -28,6 +28,7 @@ def _cmd_translate(args: argparse.Namespace) -> None:
         provider=args.provider,
         model=args.model,
         context=_context_from_args(args),
+        quality_pass=args.quality_pass,
     )
 
 
@@ -80,6 +81,9 @@ def main() -> None:
     p_translate.add_argument("--synopsis", default=None, help="Short show, movie, or episode synopsis")
     p_translate.add_argument("--notes", default=None, help="Extra translation notes")
     p_translate.add_argument("--glossary", default=None, help="Names, terms, and preferred translations")
+    p_translate.add_argument(
+        "--quality-pass", action="store_true", default=False, help="Run a faithfulness QA pass after translation"
+    )
     p_translate.set_defaults(func=_cmd_translate)
 
     p_gui = sub.add_parser("gui", help="Open the queue manager GUI")
