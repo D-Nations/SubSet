@@ -17,6 +17,8 @@ from src.text import clean_translation, strip_tags
 
 _log = logging.getLogger("subset")
 
+_NEIGHBOR_CONTEXT = 5
+
 
 def _translate_one(text: str, client: TranslationClient) -> str:
     return clean_translation(client.translate(strip_tags(text)))
@@ -96,16 +98,18 @@ def _parse_group_translations(response: str, expected_ids: Sequence[int]) -> dic
     return {group_id: parsed[group_id] for group_id in expected_ids}
 
 
-def _build_group_request(batch: Sequence[tuple[int, CueGroup]]) -> str:
-    payload = {
-        "groups": [
-            {
-                "id": group_id,
-                "text": strip_tags(group.source_text),
-            }
-            for group_id, group in batch
-        ]
-    }
+def _build_group_request(
+    batch: Sequence[tuple[int, CueGroup]],
+    context_before: Sequence[CueGroup] | None = None,
+    context_after: Sequence[CueGroup] | None = None,
+) -> str:
+    payload: dict[str, Any] = {}
+    if context_before:
+        payload["context_before"] = [{"text": strip_tags(g.source_text)} for g in context_before]
+    payload["groups"] = [{"id": group_id, "text": strip_tags(group.source_text)} for group_id, group in batch]
+    if context_after:
+        payload["context_after"] = [{"text": strip_tags(g.source_text)} for g in context_after]
+
     example = {"translations": [{"id": payload["groups"][0]["id"] if payload["groups"] else 0, "translation": "..."}]}
     return (
         "Translate each subtitle group in the input JSON.\n"
@@ -120,15 +124,21 @@ def _build_group_request(batch: Sequence[tuple[int, CueGroup]]) -> str:
         "- Keep proper nouns unchanged unless context or glossary indicates a localized form.\n"
         "- Items may be sentence fragments; treat them as part of a continuous conversation, not isolated strings.\n"
         "- Do not expand, paraphrase, or add explanatory text — subtitles must stay concise.\n"
-        "- Preserve the exact meaning of negations, stop/continue commands, permissions, and warnings.\n\n"
+        "- Preserve the exact meaning of negations, stop/continue commands, permissions, and warnings.\n"
+        "- context_before and context_after (if present) are read-only surrounding subtitles — use them for context only, do not translate them.\n\n"
         "Input JSON:\n"
         f"{json.dumps(payload, ensure_ascii=False)}"
     )
 
 
-def _translate_group_batch(batch: Sequence[tuple[int, CueGroup]], client: TranslationClient) -> dict[int, str]:
+def _translate_group_batch(
+    batch: Sequence[tuple[int, CueGroup]],
+    client: TranslationClient,
+    context_before: Sequence[CueGroup] | None = None,
+    context_after: Sequence[CueGroup] | None = None,
+) -> dict[int, str]:
     expected_ids = [group_id for group_id, _group in batch]
-    response = client.translate(_build_group_request(batch))
+    response = client.translate(_build_group_request(batch, context_before, context_after))
     return _parse_group_translations(response, expected_ids)
 
 
@@ -136,6 +146,8 @@ def _translate_chunk_bisect(
     chunk: list[tuple[int, CueGroup]],
     client: TranslationClient,
     translations: dict[int, str],
+    context_before: Sequence[CueGroup] | None = None,
+    context_after: Sequence[CueGroup] | None = None,
 ) -> None:
     if not chunk:
         return
@@ -144,12 +156,14 @@ def _translate_chunk_bisect(
         translations[group_id] = _translate_one(group.source_text, client)
         return
     try:
-        translations.update(_translate_group_batch(chunk, client))
+        translations.update(_translate_group_batch(chunk, client, context_before, context_after))
     except Exception as exc:  # noqa: BLE001
         mid = len(chunk) // 2
         _log.warning("Batch of %d failed, bisecting: %s", len(chunk), exc)
-        _translate_chunk_bisect(chunk[:mid], client, translations)
-        _translate_chunk_bisect(chunk[mid:], client, translations)
+        left_after = [g for _, g in chunk[mid : mid + _NEIGHBOR_CONTEXT]]
+        right_before = [g for _, g in chunk[max(0, mid - _NEIGHBOR_CONTEXT) : mid]]
+        _translate_chunk_bisect(chunk[:mid], client, translations, context_before, left_after)
+        _translate_chunk_bisect(chunk[mid:], client, translations, right_before, context_after)
 
 
 def translate_groups(
@@ -165,10 +179,12 @@ def translate_groups(
     chunks = [all_groups[i : i + batch_size] for i in range(0, len(all_groups), batch_size)]
     translations: dict[int, str] = {}
 
-    for chunk_index, chunk in enumerate(chunks, start=1):
-        _translate_chunk_bisect(chunk, client, translations)
+    for i, chunk in enumerate(chunks):
+        prev_groups = [g for _, g in chunks[i - 1][-_NEIGHBOR_CONTEXT:]] if i > 0 else None
+        next_groups = [g for _, g in chunks[i + 1][:_NEIGHBOR_CONTEXT]] if i < len(chunks) - 1 else None
+        _translate_chunk_bisect(chunk, client, translations, prev_groups, next_groups)
         if on_batch:
-            on_batch(chunk_index, len(chunks))
+            on_batch(i + 1, len(chunks))
 
     return [translations[group_id] for group_id in range(len(groups))]
 
