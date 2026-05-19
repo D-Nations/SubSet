@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,9 @@ from src.text import clean_translation, strip_tags
 _log = logging.getLogger("subset")
 
 _NEIGHBOR_CONTEXT = 5
+_MARKDOWN_FENCE_RE = re.compile(r"```")
+_JSON_ARTIFACT_RE = re.compile(r"^\s*[{\[]")
+_SRT_TAG_RE = re.compile(r"<(/?)([ibu])>", re.IGNORECASE)
 
 
 def _translate_one(text: str, client: TranslationClient) -> str:
@@ -96,6 +100,28 @@ def _parse_group_translations(response: str, expected_ids: Sequence[int]) -> dic
     if missing:
         raise ValueError(f"LLM JSON missing translation ids: {sorted(missing)}")
     return {group_id: parsed[group_id] for group_id in expected_ids}
+
+
+def _validate_translations(groups: list[CueGroup], translations: dict[int, str]) -> None:
+    missing = set(range(len(groups))) - set(translations.keys())
+    if missing:
+        _log.warning("Translation missing for group IDs: %s", sorted(missing))
+
+    for group_id, text in translations.items():
+        if not text.strip():
+            _log.warning("Group %d: empty translation", group_id)
+            continue
+        if _MARKDOWN_FENCE_RE.search(text):
+            _log.warning("Group %d: Markdown fence artifact in translation", group_id)
+        if _JSON_ARTIFACT_RE.match(text):
+            _log.warning("Group %d: JSON artifact in translation", group_id)
+        counts: dict[str, int] = {}
+        for m in _SRT_TAG_RE.finditer(text):
+            tag = m.group(2).lower()
+            counts[tag] = counts.get(tag, 0) + (-1 if m.group(1) == "/" else 1)
+        for tag, count in counts.items():
+            if count != 0:
+                _log.warning("Group %d: unbalanced <%s> tag (net %+d)", group_id, tag, count)
 
 
 def _build_group_request(
@@ -187,6 +213,7 @@ def translate_groups(
         if on_batch:
             on_batch(i + 1, len(chunks))
 
+    _validate_translations(groups, translations)
     return [translations[group_id] for group_id in range(len(groups))]
 
 
