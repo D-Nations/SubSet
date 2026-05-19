@@ -151,13 +151,14 @@ def _translate_chunk_bisect(
 ) -> None:
     if not chunk:
         return
-    if len(chunk) == 1:
-        group_id, group = chunk[0]
-        translations[group_id] = _translate_one(group.source_text, client)
-        return
     try:
         translations.update(_translate_group_batch(chunk, client, context_before, context_after))
     except Exception as exc:  # noqa: BLE001
+        if len(chunk) == 1:
+            group_id, group = chunk[0]
+            _log.warning("Structured batch failed for single group %d, falling back: %s", group_id, exc)
+            translations[group_id] = _translate_one(group.source_text, client)
+            return
         mid = len(chunk) // 2
         _log.warning("Batch of %d failed, bisecting: %s", len(chunk), exc)
         left_after = [g for _, g in chunk[mid : mid + _NEIGHBOR_CONTEXT]]
