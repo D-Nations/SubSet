@@ -19,6 +19,7 @@ from src.text import clean_translation, strip_tags
 _log = logging.getLogger("subset")
 
 _NEIGHBOR_CONTEXT = 5
+_GLOSSARY_SAMPLE_MAX = 200
 _MARKDOWN_FENCE_RE = re.compile(r"```")
 _JSON_ARTIFACT_RE = re.compile(r"^\s*[{\[]")
 _SRT_TAG_RE = re.compile(r"<(/?)([ibu])>", re.IGNORECASE)
@@ -217,6 +218,27 @@ def translate_groups(
     return [translations[group_id] for group_id in range(len(groups))]
 
 
+def _extract_glossary(groups: list[CueGroup], client: TranslationClient) -> str:
+    if not groups:
+        return ""
+    step = max(1, len(groups) // _GLOSSARY_SAMPLE_MAX)
+    sampled = [groups[i] for i in range(0, len(groups), step)][:_GLOSSARY_SAMPLE_MAX]
+    source_lines = "\n".join(strip_tags(g.source_text) for g in sampled if g.source_text.strip())
+    prompt = (
+        "Before translating, analyse these subtitle excerpts and produce a concise glossary.\n"
+        "List: character names and relationships, recurring domain or technical terms, "
+        "acronyms, tone/register (e.g. formal, casual, medical), and any terms that must stay consistent.\n"
+        "One term or note per line. No commentary, no preamble, no headers.\n\n"
+        "Subtitles:\n"
+        f"{source_lines}"
+    )
+    try:
+        return client.translate(prompt).strip()
+    except Exception as exc:  # noqa: BLE001
+        _log.warning("Glossary preflight failed, continuing without: %s", exc)
+        return ""
+
+
 def translate_srt(
     input_file: str,
     output_file: str,
@@ -225,13 +247,24 @@ def translate_srt(
     model: str | None = None,
     context: TranslationContext | None = None,
     on_progress: Callable[[int, int], None] | None = None,
+    glossary_preflight: bool = True,
 ) -> None:
     load_dotenv()
     _provider = provider or os.getenv("TRANSLATOR_PROVIDER", "openai")
-    client = get_client(_provider, target_lang, model or os.getenv("TRANSLATOR_MODEL"), context)
+    _model = model or os.getenv("TRANSLATOR_MODEL")
+    ctx = TranslationContext.from_mapping(context)
+    client = get_client(_provider, target_lang, _model, ctx)
 
     cues = [build_cue_info(cue) for cue in parse_srt(input_file)]
     groups = build_groups(cues)
+
+    if glossary_preflight and not ctx.glossary:
+        _log.info("Running glossary preflight...")
+        extracted = _extract_glossary(groups, client)
+        if extracted:
+            ctx = ctx.merge(TranslationContext(glossary=extracted))
+            client = get_client(_provider, target_lang, _model, ctx)
+
     translated_groups = translate_groups(groups, client, on_batch=on_progress)
     translation_cache = {
         group.source_text: translated for group, translated in zip(groups, translated_groups) if group.source_text
