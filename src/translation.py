@@ -116,6 +116,7 @@ def _parse_json_response(response: str) -> Any:
     try:
         return json.loads(text)
     except json.JSONDecodeError as exc:
+        _log.debug("Direct JSON parse failed, attempting bracket extraction: %s", exc)
         start = text.find("{")
         end = text.rfind("}")
         if start != -1 and end != -1 and start < end:
@@ -124,6 +125,7 @@ def _parse_json_response(response: str) -> Any:
         end = text.rfind("]")
         if start != -1 and end != -1 and start < end:
             return json.loads(text[start : end + 1])
+        _log.error("LLM response could not be parsed as JSON. Response (first 200 chars): %r", text[:200])
         raise ValueError("LLM response was not valid JSON.") from exc
 
 
@@ -134,16 +136,21 @@ def _parse_group_translations(response: str, expected_ids: Sequence[int]) -> dic
 def _validate_translations(groups: list[CueGroup], translations: dict[int, str]) -> None:
     missing = set(range(len(groups))) - set(translations.keys())
     if missing:
+        _log.error("Translation missing for %d group ID(s): %s", len(missing), sorted(missing))
         raise ValueError(f"Translation missing for group IDs: {sorted(missing)}")
 
+    issues = 0
     for group_id, text in translations.items():
         if not text.strip():
-            _log.warning("Group %d: empty translation", group_id)
+            _log.warning("Group %d: empty translation (source: %r)", group_id, groups[group_id].source_text[:60])
+            issues += 1
             continue
         if _MARKDOWN_FENCE_RE.search(text):
-            _log.warning("Group %d: Markdown fence artifact in translation", group_id)
+            _log.warning("Group %d: Markdown fence artifact leaked into translation", group_id)
+            issues += 1
         if _JSON_ARTIFACT_RE.match(text):
-            _log.warning("Group %d: JSON artifact in translation", group_id)
+            _log.warning("Group %d: JSON artifact leaked into translation (starts with: %r)", group_id, text[:40])
+            issues += 1
         counts: dict[str, int] = {}
         for m in _SRT_TAG_RE.finditer(text):
             tag = m.group(2).lower()
@@ -151,6 +158,12 @@ def _validate_translations(groups: list[CueGroup], translations: dict[int, str])
         for tag, count in counts.items():
             if count != 0:
                 _log.warning("Group %d: unbalanced <%s> tag (net %+d)", group_id, tag, count)
+                issues += 1
+
+    if issues:
+        _log.warning("Validation found %d issue(s) across %d translation(s)", issues, len(translations))
+    else:
+        _log.debug("Validation passed: %d translation(s), no issues", len(translations))
 
 
 def _build_group_request(
@@ -193,10 +206,20 @@ def _translate_group_batch(
     context_after: Sequence[CueGroup] | None = None,
 ) -> dict[int, str]:
     expected_ids = [group_id for group_id, _group in batch]
+    _log.debug(
+        "Sending batch: %d group(s), IDs %d–%d, context_before=%d, context_after=%d",
+        len(batch),
+        expected_ids[0],
+        expected_ids[-1],
+        len(context_before) if context_before else 0,
+        len(context_after) if context_after else 0,
+    )
     output = _structured_output(client, _build_group_request(batch, context_before, context_after), TranslationBatch)
     if not isinstance(output, TranslationBatch):
         raise TypeError("Structured translation output was not a TranslationBatch.")
-    return output.as_dict(expected_ids)
+    result = output.as_dict(expected_ids)
+    _log.debug("Batch received: %d translation(s), IDs %d–%d", len(result), expected_ids[0], expected_ids[-1])
+    return result
 
 
 def _translate_chunk_bisect(
@@ -212,14 +235,37 @@ def _translate_chunk_bisect(
         translations.update(_translate_group_batch(chunk, client, context_before, context_after))
     except Exception as exc:
         if isinstance(exc, ValueError) and "missing translation ids" in str(exc):
+            _log.error(
+                "Batch IDs %d–%d: model returned wrong/missing IDs — not bisecting: %s",
+                chunk[0][0],
+                chunk[-1][0],
+                exc,
+            )
             raise
         if len(chunk) == 1:
             group_id, group = chunk[0]
-            _log.warning("Structured batch failed for single group %d, falling back: %s", group_id, exc)
+            _log.warning(
+                "Group %d: structured batch failed (%s: %s), falling back to plain translation. Source: %r",
+                group_id,
+                type(exc).__name__,
+                exc,
+                group.source_text[:60],
+            )
             translations[group_id] = _translate_one(group.source_text, client)
             return
         mid = len(chunk) // 2
-        _log.warning("Batch of %d failed, bisecting: %s", len(chunk), exc)
+        _log.warning(
+            "Batch of %d (IDs %d–%d) failed (%s: %s), bisecting into [%d–%d] and [%d–%d]",
+            len(chunk),
+            chunk[0][0],
+            chunk[-1][0],
+            type(exc).__name__,
+            exc,
+            chunk[0][0],
+            chunk[mid - 1][0],
+            chunk[mid][0],
+            chunk[-1][0],
+        )
         left_after = [g for _, g in chunk[mid : mid + _NEIGHBOR_CONTEXT]]
         right_before = [g for _, g in chunk[max(0, mid - _NEIGHBOR_CONTEXT) : mid]]
         _translate_chunk_bisect(chunk[:mid], client, translations, context_before, left_after)
@@ -237,15 +283,18 @@ def translate_groups(
 
     all_groups = list(enumerate(groups))
     chunks = [all_groups[i : i + batch_size] for i in range(0, len(all_groups), batch_size)]
+    _log.info("Starting translation: %d group(s) in %d chunk(s) of up to %d", len(groups), len(chunks), batch_size)
     translations: dict[int, str] = {}
 
     for i, chunk in enumerate(chunks):
+        _log.debug("Chunk %d/%d: %d group(s), IDs %d–%d", i + 1, len(chunks), len(chunk), chunk[0][0], chunk[-1][0])
         prev_groups = [g for _, g in chunks[i - 1][-_NEIGHBOR_CONTEXT:]] if i > 0 else None
         next_groups = [g for _, g in chunks[i + 1][:_NEIGHBOR_CONTEXT]] if i < len(chunks) - 1 else None
         _translate_chunk_bisect(chunk, client, translations, prev_groups, next_groups)
         if on_batch:
             on_batch(i + 1, len(chunks))
 
+    _log.info("All %d chunk(s) translated (%d group(s) total)", len(chunks), len(translations))
     _validate_translations(groups, translations)
     return [translations[group_id] for group_id in range(len(groups))]
 
@@ -273,9 +322,16 @@ def _build_qa_request(batch: list[tuple[int, str, str]]) -> str:
 
 def _parse_qa_corrections(response: str) -> dict[int, str]:
     try:
-        return QACorrectionBatch.model_validate(_parse_json_response(response)).as_dict()
+        result = QACorrectionBatch.model_validate(_parse_json_response(response)).as_dict()
+        _log.debug("QA correction batch parsed: %d correction(s)", len(result))
+        return result
     except (ValueError, TypeError) as exc:
-        _log.warning("Failed to parse QA corrections: %s", exc)
+        _log.warning(
+            "Failed to parse QA corrections (%s: %s). Response (first 200 chars): %r",
+            type(exc).__name__,
+            exc,
+            response[:200],
+        )
         return {}
 
 
@@ -288,8 +344,10 @@ def _qa_pass(
     result = list(translated)
     pairs = [(i, strip_tags(g.source_text), t) for i, (g, t) in enumerate(zip(groups, translated))]
     chunks = [pairs[i : i + batch_size] for i in range(0, len(pairs), batch_size)]
+    _log.info("QA pass: %d pair(s) in %d batch(es)", len(pairs), len(chunks))
     corrections_total = 0
-    for chunk in chunks:
+    for i, chunk in enumerate(chunks):
+        _log.debug("QA batch %d/%d: %d pair(s), IDs %d–%d", i + 1, len(chunks), len(chunk), chunk[0][0], chunk[-1][0])
         try:
             output = _structured_output(client, _build_qa_request(chunk), QACorrectionBatch)
             if not isinstance(output, QACorrectionBatch):
@@ -299,10 +357,17 @@ def _qa_pass(
                 if 0 <= group_id < len(result):
                     result[group_id] = corrected
                     corrections_total += 1
+                else:
+                    _log.warning(
+                        "QA batch %d/%d: correction for out-of-range ID %d (total groups: %d)",
+                        i + 1,
+                        len(chunks),
+                        group_id,
+                        len(result),
+                    )
         except Exception as exc:  # noqa: BLE001
-            _log.warning("QA pass batch failed, skipping: %s", exc)
-    if corrections_total:
-        _log.info("QA pass applied %d correction(s)", corrections_total)
+            _log.warning("QA batch %d/%d failed, skipping (%s: %s)", i + 1, len(chunks), type(exc).__name__, exc)
+    _log.info("QA pass complete: %d correction(s) applied across %d group(s)", corrections_total, len(groups))
     return result
 
 
@@ -311,9 +376,10 @@ def _extract_glossary(groups: list[CueGroup], client: TranslationClient) -> str:
         return ""
     step = max(1, len(groups) // _GLOSSARY_SAMPLE_MAX)
     sampled = [groups[i] for i in range(0, len(groups), step)][:_GLOSSARY_SAMPLE_MAX]
+    _log.debug("Glossary preflight: sampling %d/%d group(s) (step=%d)", len(sampled), len(groups), step)
     source_lines = "\n".join(strip_tags(g.source_text) for g in sampled if g.source_text.strip())
     prompt = (
-        "Before translating, analyse these subtitle excerpts and produce a concise glossary.\n"
+        "Before translating, analyze these subtitle excerpts and produce a concise glossary.\n"
         "List: character names and relationships, recurring domain or technical terms, "
         "acronyms, tone/register (e.g. formal, casual, medical), and any terms that must stay consistent.\n"
         "One term or note per line. No commentary, no preamble, no headers.\n\n"
@@ -321,9 +387,15 @@ def _extract_glossary(groups: list[CueGroup], client: TranslationClient) -> str:
         f"{source_lines}"
     )
     try:
-        return client.translate(prompt).strip()
+        result = client.translate(prompt).strip()
+        _log.info(
+            "Glossary preflight: extracted %d char(s) across %d line(s)",
+            len(result),
+            result.count("\n") + 1 if result else 0,
+        )
+        return result
     except Exception as exc:  # noqa: BLE001
-        _log.warning("Glossary preflight failed, continuing without: %s", exc)
+        _log.warning("Glossary preflight failed (%s: %s), continuing without glossary", type(exc).__name__, exc)
         return ""
 
 
@@ -359,12 +431,23 @@ def translate_srt(
 ) -> None:
     settings = get_settings()
     _provider = settings.provider_name(provider)
-    _model = model or settings.translator_model
+    _model = settings.model_for(_provider, model)
+    _log.info(
+        "translate_srt: %s → %s | provider=%s model=%s lang=%s glossary_preflight=%s quality_pass=%s",
+        input_file,
+        output_file,
+        _provider,
+        _model,
+        target_lang,
+        glossary_preflight,
+        quality_pass,
+    )
     ctx = TranslationContext.from_mapping(context)
     client = get_client(_provider, target_lang, _model, ctx)
 
     cues = [build_cue_info(cue) for cue in parse_srt(input_file)]
     groups = build_groups(cues)
+    _log.info("Parsed %d cue(s) into %d group(s)", len(cues), len(groups))
 
     if glossary_preflight:
         _log.info("Running glossary preflight...")
@@ -372,8 +455,13 @@ def translate_srt(
         if extracted:
             ctx = _append_glossary(ctx, extracted)
             client = get_client(_provider, target_lang, _model, ctx)
+            _log.info("Client rebuilt with merged glossary (%d char(s))", len(ctx.glossary))
+        else:
+            _log.info("Glossary preflight produced no terms; proceeding without")
 
     translated_groups = translate_groups(groups, client, on_batch=on_progress)
+    _log.info("Main translation complete: %d group(s)", len(translated_groups))
+
     if quality_pass:
         _log.info("Running QA pass...")
         translated_groups = _qa_pass(groups, translated_groups, client)
@@ -394,3 +482,4 @@ def translate_srt(
             output_lines.append("")
 
     Path(output_file).write_text("\n".join(output_lines), encoding="utf-8")
+    _log.info("Output written: %s (%d line(s))", output_file, len(output_lines))
