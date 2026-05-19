@@ -1,10 +1,9 @@
-import os
 from typing import Protocol
 
 from pydantic_ai import Agent
 
-from src.constants import PROVIDERS
 from src.models import TranslationContext
+from src.settings import get_settings
 
 
 def system_prompt(target_lang: str, context: TranslationContext | None = None) -> str:
@@ -33,9 +32,16 @@ class TranslationClient(Protocol):
 
 
 class LLMClient:
-    def __init__(self, env_var: str, model: str, target_lang: str, context: TranslationContext | None = None) -> None:
-        if not os.getenv(env_var):
-            raise ValueError(f"${env_var} not set")
+    def __init__(
+        self,
+        api_key: str,
+        api_key_env: str,
+        model: str,
+        target_lang: str,
+        context: TranslationContext | None = None,
+    ) -> None:
+        if not api_key:
+            raise ValueError(f"${api_key_env} not set")
         self._agent = Agent(model, output_type=str, system_prompt=system_prompt(target_lang, context))
 
     def translate(self, text: str) -> str:
@@ -48,8 +54,11 @@ def get_client(
     model: str | None = None,
     context: TranslationContext | None = None,
 ) -> TranslationClient:
-    if provider not in PROVIDERS:
-        raise ValueError(f"Unknown provider '{provider}'. Valid: {', '.join(PROVIDERS)}")
-    api_key_env, model_env, default_model = PROVIDERS[provider]
-    resolved_model = model or os.getenv(model_env) or default_model
-    return LLMClient(api_key_env, resolved_model, target_lang, context)
+    from src.constants import PROVIDERS
+
+    settings = get_settings()
+    provider = settings.provider_name(provider)
+    api_key_env = PROVIDERS[provider][0]
+    return LLMClient(
+        settings.api_key_for(provider), api_key_env, settings.model_for(provider, model), target_lang, context
+    )

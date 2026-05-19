@@ -1,4 +1,3 @@
-import os
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -20,10 +19,11 @@ from src.constants import (
     SPECIAL_TRACK_KEYWORDS,
     VIDEO_EXTENSIONS,
 )
-from src.models import TranslationContext
 from src.extractor import check_ffmpeg, list_subtitle_streams
 from src.log import LOG_FILE, setup_logging
+from src.models import TranslationContext
 from src.queue_manager import QueueEntry, QueueManager
+from src.settings import get_settings
 
 _STATUS_ICONS = {QUEUE_STATUS_PENDING: "⏳", QUEUE_STATUS_RUNNING: "▶", QUEUE_STATUS_DONE: "✓", QUEUE_STATUS_ERROR: "✗"}
 _STATUS_COLORS = {
@@ -285,7 +285,7 @@ class App(tk.Tk):
             check = "☑" if entry.enabled else "☐"
             out_path = Path(entry.output_file)
             subs = "✓" if out_path.exists() else ""
-            tag = entry.status if entry.status in _STATUS_COLORS and _STATUS_COLORS[entry.status] else ""
+            tag = entry.status if _STATUS_COLORS.get(entry.status) else ""
             self._tree.insert(
                 "", tk.END, iid=str(i), values=(check, subs, self._make_info(entry)), tags=(tag,) if tag else ()
             )
@@ -492,7 +492,7 @@ class App(tk.Tk):
                 self._status_var.set("No files found")
 
     def _remove_selected(self) -> None:
-        for iid in reversed(sorted(self._tree.selection(), key=int)):
+        for iid in sorted(self._tree.selection(), key=int, reverse=True):
             self._manager.remove_by_index(int(iid))
         self._refresh()
 
@@ -522,17 +522,17 @@ class App(tk.Tk):
         if not self._manager.pending():
             messagebox.showinfo("Nothing to do", "No pending files in queue.")
             return
-        from dotenv import load_dotenv
-
-        load_dotenv()
-        provider = os.getenv("TRANSLATOR_PROVIDER", "openai")
-        if provider not in PROVIDERS:
+        settings = get_settings()
+        try:
+            provider = settings.provider_name()
+        except ValueError as exc:
             messagebox.showerror(
-                "Unknown provider", f"TRANSLATOR_PROVIDER='{provider}' is not valid.\nValid: {', '.join(PROVIDERS)}"
+                "Unknown provider",
+                f"{exc}\n\nSet TRANSLATOR_PROVIDER in your .env file or environment and restart.",
             )
             return
         api_key_env = PROVIDERS[provider][0]
-        if not os.getenv(api_key_env):
+        if not settings.api_key_for(provider):
             messagebox.showerror(
                 "API key not set", f"${api_key_env} is not set.\n\nAdd it to your .env file or environment and restart."
             )

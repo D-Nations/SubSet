@@ -1,12 +1,9 @@
 import json
 import logging
-import os
 import re
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
-
-from dotenv import load_dotenv
 
 from src.clients import TranslationClient, get_client
 from src.constants import DEFAULT_TARGET_LANG
@@ -14,6 +11,7 @@ from src.formatting import format_group_output
 from src.grouping import build_cue_info, build_groups
 from src.models import CueGroup, TranslationContext
 from src.parser import parse_srt
+from src.settings import get_settings
 from src.text import clean_translation, strip_tags
 
 _log = logging.getLogger("subset")
@@ -180,7 +178,7 @@ def _translate_chunk_bisect(
         return
     try:
         translations.update(_translate_group_batch(chunk, client, context_before, context_after))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         if isinstance(exc, ValueError) and "missing translation ids" in str(exc):
             raise
         if len(chunk) == 1:
@@ -337,9 +335,9 @@ def translate_srt(
     glossary_preflight: bool = True,
     quality_pass: bool = False,
 ) -> None:
-    load_dotenv()
-    _provider = provider or os.getenv("TRANSLATOR_PROVIDER", "openai")
-    _model = model or os.getenv("TRANSLATOR_MODEL")
+    settings = get_settings()
+    _provider = settings.provider_name(provider)
+    _model = model or settings.translator_model
     ctx = TranslationContext.from_mapping(context)
     client = get_client(_provider, target_lang, _model, ctx)
 
