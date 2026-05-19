@@ -106,7 +106,7 @@ def _parse_group_translations(response: str, expected_ids: Sequence[int]) -> dic
 def _validate_translations(groups: list[CueGroup], translations: dict[int, str]) -> None:
     missing = set(range(len(groups))) - set(translations.keys())
     if missing:
-        _log.warning("Translation missing for group IDs: %s", sorted(missing))
+        raise ValueError(f"Translation missing for group IDs: {sorted(missing)}")
 
     for group_id, text in translations.items():
         if not text.strip():
@@ -181,6 +181,8 @@ def _translate_chunk_bisect(
     try:
         translations.update(_translate_group_batch(chunk, client, context_before, context_after))
     except Exception as exc:  # noqa: BLE001
+        if isinstance(exc, ValueError) and "missing translation ids" in str(exc):
+            raise
         if len(chunk) == 1:
             group_id, group = chunk[0]
             _log.warning("Structured batch failed for single group %d, falling back: %s", group_id, exc)
@@ -305,6 +307,25 @@ def _extract_glossary(groups: list[CueGroup], client: TranslationClient) -> str:
         return ""
 
 
+def _append_glossary(context: TranslationContext, extracted: str) -> TranslationContext:
+    existing = context.glossary.strip()
+    extracted = extracted.strip()
+    if not extracted:
+        return context
+    glossary = (
+        f"User-provided glossary:\n{existing}\n\nAuto-extracted glossary:\n{extracted}" if existing else extracted
+    )
+    return TranslationContext(
+        title=context.title,
+        content_type=context.content_type,
+        genre=context.genre,
+        episode=context.episode,
+        synopsis=context.synopsis,
+        notes=context.notes,
+        glossary=glossary,
+    )
+
+
 def translate_srt(
     input_file: str,
     output_file: str,
@@ -325,17 +346,18 @@ def translate_srt(
     cues = [build_cue_info(cue) for cue in parse_srt(input_file)]
     groups = build_groups(cues)
 
-    if glossary_preflight and not ctx.glossary:
+    if glossary_preflight:
         _log.info("Running glossary preflight...")
         extracted = _extract_glossary(groups, client)
         if extracted:
-            ctx = ctx.merge(TranslationContext(glossary=extracted))
+            ctx = _append_glossary(ctx, extracted)
             client = get_client(_provider, target_lang, _model, ctx)
 
     translated_groups = translate_groups(groups, client, on_batch=on_progress)
     if quality_pass:
         _log.info("Running QA pass...")
         translated_groups = _qa_pass(groups, translated_groups, client)
+        _validate_translations(groups, dict(enumerate(translated_groups)))
     translation_cache = {
         group.source_text: translated for group, translated in zip(groups, translated_groups) if group.source_text
     }

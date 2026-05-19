@@ -116,6 +116,8 @@ class App(tk.Tk):
         ttk.Checkbutton(toolbar, text="Remux into container", variable=self._remux_var).pack(side=tk.LEFT, padx=2)
         self._keep_source_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(toolbar, text="Keep source SRT", variable=self._keep_source_var).pack(side=tk.LEFT, padx=2)
+        self._quality_pass_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(toolbar, text="Quality pass", variable=self._quality_pass_var).pack(side=tk.LEFT, padx=2)
 
         list_frame = ttk.LabelFrame(self, text="Queue", padding=4)
         list_frame.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
@@ -263,6 +265,8 @@ class App(tk.Tk):
         if not entry.context.is_empty():
             context_label = entry.context.title or entry.context.episode or entry.context.genre or "context"
             info += f"  [{context_label}]"
+        if entry.quality_pass:
+            info += "  [QA]"
         return info
 
     def _update_entry_row(self, entry: QueueEntry) -> None:
@@ -410,7 +414,12 @@ class App(tk.Tk):
         fmt = self._format_var.get() or DEFAULT_OUTPUT_FORMAT
         src_lang = _LANG_BY_LABEL.get(self._src_lang_var.get(), DEFAULT_SOURCE_LANG)
         added = self._manager.add_directory(
-            directory, target_lang=lang, source_lang=src_lang, output_format=fmt, context=self._context
+            directory,
+            target_lang=lang,
+            source_lang=src_lang,
+            output_format=fmt,
+            context=self._context,
+            quality_pass=self._quality_pass_var.get(),
         )
 
         video_entries = [e for e in added if e.source_type == "video"]
@@ -543,6 +552,7 @@ class App(tk.Tk):
                 on_sub_progress=on_sub_progress,
                 remux=self._remux_var.get(),
                 keep_source=self._keep_source_var.get(),
+                quality_pass=self._quality_pass_var.get(),
             )
             self._msg_queue.put(("done", None, len(self._manager.entries), len(self._manager.entries)))
 

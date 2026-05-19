@@ -62,6 +62,7 @@ class QueueEntry:
     output_format: str = DEFAULT_OUTPUT_FORMAT
     enabled: bool = True
     context: TranslationContext = field(default_factory=TranslationContext)
+    quality_pass: bool = False
 
     @classmethod
     def from_dict(cls, item: dict) -> QueueEntry:
@@ -83,6 +84,7 @@ class QueueManager:
         recursive: bool = True,
         output_format: str = DEFAULT_OUTPUT_FORMAT,
         context: TranslationContext | None = None,
+        quality_pass: bool = False,
     ) -> list[QueueEntry]:
         dir_path = Path(directory)
         glob = "**/*" if recursive else "*"
@@ -107,6 +109,7 @@ class QueueManager:
                     source_type=SOURCE_TYPE_VIDEO,
                     output_format=output_format,
                     context=context if context and not context.is_empty() else _parse_media_filename(path),
+                    quality_pass=quality_pass,
                 )
             else:
                 continue
@@ -142,6 +145,7 @@ class QueueManager:
         on_sub_progress: Callable[[QueueEntry, int, int, int, int], None] | None = None,
         remux: bool = False,
         keep_source: bool = False,
+        quality_pass: bool = False,
     ) -> None:
         from src.extractor import extract_subtitles, remux_subtitles
         from src.translation import translate_srt
@@ -173,6 +177,7 @@ class QueueManager:
                             target_lang=entry.target_lang,
                             context=entry.context,
                             on_progress=make_sub_cb(entry, i),
+                            quality_pass=entry.quality_pass or quality_pass,
                         )
                     finally:
                         if keep_source:
@@ -187,6 +192,7 @@ class QueueManager:
                         target_lang=entry.target_lang,
                         context=entry.context,
                         on_progress=make_sub_cb(entry, i),
+                        quality_pass=entry.quality_pass or quality_pass,
                     )
                 if remux and entry.source_type == SOURCE_TYPE_VIDEO:
                     import pycountry
