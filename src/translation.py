@@ -117,7 +117,10 @@ def _build_group_request(batch: Sequence[tuple[int, CueGroup]]) -> str:
         "- Translate only the text value, not the id.\n"
         "- Preserve line breaks inside each text value.\n"
         "- Preserve leading speaker dashes such as '-'.\n"
-        "- Keep proper nouns unchanged unless context or glossary indicates a localized form.\n\n"
+        "- Keep proper nouns unchanged unless context or glossary indicates a localized form.\n"
+        "- Items may be sentence fragments; treat them as part of a continuous conversation, not isolated strings.\n"
+        "- Do not expand, paraphrase, or add explanatory text — subtitles must stay concise.\n"
+        "- Preserve the exact meaning of negations, stop/continue commands, permissions, and warnings.\n\n"
         "Input JSON:\n"
         f"{json.dumps(payload, ensure_ascii=False)}"
     )

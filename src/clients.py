@@ -14,7 +14,14 @@ def system_prompt(target_lang: str, context: TranslationContext | None = None) -
         "setting, and domain-specific vocabulary to produce accurate translations. "
         "Use any provided context to keep names, terminology, tone, and register consistent. "
         "Preserve speaker dashes (-), line breaks inside each item, and proper nouns "
-        "unless the glossary or context says to localize them. Return only the requested payload with no commentary."
+        "unless the glossary or context says to localize them. "
+        "Each item may be a subtitle fragment — use neighboring items and surrounding context to resolve "
+        "pronouns, incomplete sentences, and ambiguous references. "
+        "Produce natural target-language subtitles: concise, readable, and faithful to meaning over literal wording. "
+        "Do not expand, explain, or add commentary. "
+        "Pay special attention to negation, commands, warnings, permissions, and medical or technical instructions — "
+        "preserve their polarity and force exactly. "
+        "Return only the requested payload with no commentary."
     )
     if context and not context.is_empty():
         prompt += f"\n\nContext:\n{context.to_prompt()}"
