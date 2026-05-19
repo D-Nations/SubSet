@@ -149,6 +149,32 @@ def test_translate_srt_structured_fallback_succeeds_after_split(monkeypatch, tmp
     assert "translated-1" in output
 
 
+def test_translate_srt_uses_structured_client_output_when_available(monkeypatch, tmp_path) -> None:
+    input_file = tmp_path / "input.srt"
+    output_file = tmp_path / "output.srt"
+    input_file.write_text("1\n00:00:01,000 --> 00:00:02,000\nHello there.\n", encoding="utf-8")
+
+    class FakeClient:
+        def translate(self, text: str) -> str:
+            raise AssertionError(f"unexpected string translation call: {text}")
+
+        def translate_structured(self, text: str, output_type):
+            payload = json.loads(text.split("Input JSON:\n", 1)[1])
+            return output_type.model_validate(
+                {
+                    "translations": [
+                        {"id": group["id"], "translation": f"structured-{group['id']}"} for group in payload["groups"]
+                    ]
+                }
+            )
+
+    monkeypatch.setattr("src.translation.get_client", lambda *args, **kwargs: FakeClient())
+
+    translate_srt(str(input_file), str(output_file), glossary_preflight=False)
+
+    assert "structured-0" in output_file.read_text(encoding="utf-8")
+
+
 def test_translate_srt_quality_pass_applies_returned_correction(monkeypatch, tmp_path) -> None:
     input_file = tmp_path / "input.srt"
     output_file = tmp_path / "output.srt"

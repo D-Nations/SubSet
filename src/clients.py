@@ -1,5 +1,6 @@
-from typing import Protocol
+from typing import Protocol, TypeVar
 
+from pydantic import BaseModel
 from pydantic_ai import Agent
 
 from src.models import TranslationContext
@@ -27,8 +28,12 @@ def system_prompt(target_lang: str, context: TranslationContext | None = None) -
     return prompt
 
 
+T = TypeVar("T", bound=BaseModel)
+
+
 class TranslationClient(Protocol):
     def translate(self, text: str) -> str: ...
+    def translate_structured(self, text: str, output_type: type[T]) -> T: ...
 
 
 class LLMClient:
@@ -46,6 +51,9 @@ class LLMClient:
 
     def translate(self, text: str) -> str:
         return self._agent.run_sync(text).output
+
+    def translate_structured(self, text: str, output_type: type[T]) -> T:
+        return self._agent.run_sync(text, output_type=output_type).output
 
 
 def get_client(

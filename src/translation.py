@@ -1,9 +1,11 @@
 import json
 import logging
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.clients import TranslationClient, get_client
 from src.constants import DEFAULT_TARGET_LANG
@@ -21,6 +23,77 @@ _GLOSSARY_SAMPLE_MAX = 200
 _MARKDOWN_FENCE_RE = re.compile(r"```")
 _JSON_ARTIFACT_RE = re.compile(r"^\s*[{\[]")
 _SRT_TAG_RE = re.compile(r"<(/?)([ibu])>", re.IGNORECASE)
+
+
+class TranslationItem(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: int
+    translation: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _support_common_translation_keys(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "translation" not in data:
+            for key in ("translated_text", "translated", "text"):
+                if key in data:
+                    return {**data, "translation": data[key]}
+        return data
+
+
+class TranslationBatch(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    translations: list[TranslationItem]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _support_legacy_shapes(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if "translations" in data:
+                return data
+            if "groups" in data:
+                return {"translations": data["groups"]}
+            numeric_items = [
+                {"id": int(key), "translation": value} for key, value in data.items() if str(key).isdigit()
+            ]
+            if numeric_items:
+                return {"translations": numeric_items}
+        if isinstance(data, list):
+            if all(isinstance(item, dict) for item in data):
+                return {"translations": data}
+            if all(isinstance(item, str) for item in data):
+                return {"translations": [{"id": i, "translation": item} for i, item in enumerate(data)]}
+        return data
+
+    def as_dict(self, expected_ids: Sequence[int]) -> dict[int, str]:
+        parsed = {item.id: clean_translation(item.translation) for item in self.translations}
+        missing = set(expected_ids) - set(parsed)
+        if missing:
+            raise ValueError(f"LLM JSON missing translation ids: {sorted(missing)}")
+        return {group_id: parsed[group_id] for group_id in expected_ids}
+
+
+class QACorrectionBatch(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    corrections: list[TranslationItem] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _support_correction_list(cls, data: Any) -> Any:
+        if isinstance(data, list):
+            return {"corrections": data}
+        return data
+
+    def as_dict(self) -> dict[int, str]:
+        return {item.id: clean_translation(item.translation) for item in self.corrections}
+
+
+def _structured_output(client: TranslationClient, prompt: str, output_type: type[BaseModel]) -> BaseModel:
+    if hasattr(client, "translate_structured"):
+        return client.translate_structured(prompt, output_type)
+    return output_type.model_validate(_parse_json_response(client.translate(prompt)))
 
 
 def _translate_one(text: str, client: TranslationClient) -> str:
@@ -54,51 +127,8 @@ def _parse_json_response(response: str) -> Any:
         raise ValueError("LLM response was not valid JSON.") from exc
 
 
-def _translation_from_item(item: Mapping[str, Any]) -> tuple[int, str]:
-    if "id" not in item:
-        raise ValueError("Translation item missing id.")
-
-    value = item.get("translation", item.get("translated_text", item.get("translated", item.get("text"))))
-    if value is None:
-        raise ValueError(f"Translation item {item['id']} missing translation.")
-
-    return int(item["id"]), str(value)
-
-
 def _parse_group_translations(response: str, expected_ids: Sequence[int]) -> dict[int, str]:
-    data = _parse_json_response(response)
-
-    if isinstance(data, dict):
-        if "translations" in data:
-            data = data["translations"]
-        elif "groups" in data:
-            data = data["groups"]
-        else:
-            parsed = {int(key): clean_translation(str(value)) for key, value in data.items() if str(key).isdigit()}
-            missing = set(expected_ids) - set(parsed)
-            if missing:
-                raise ValueError(f"LLM JSON missing translation ids: {sorted(missing)}")
-            return {group_id: parsed[group_id] for group_id in expected_ids}
-
-    if isinstance(data, list) and all(isinstance(item, str) for item in data):
-        if len(data) != len(expected_ids):
-            raise ValueError(f"LLM returned {len(data)} translations; expected {len(expected_ids)}.")
-        return {group_id: clean_translation(str(text)) for group_id, text in zip(expected_ids, data)}
-
-    if not isinstance(data, list):
-        raise TypeError("LLM JSON must be a list or object with translations.")
-
-    parsed: dict[int, str] = {}
-    for item in data:
-        if not isinstance(item, dict):
-            raise TypeError("Translation item must be an object.")
-        group_id, translation = _translation_from_item(item)
-        parsed[group_id] = clean_translation(translation)
-
-    missing = set(expected_ids) - set(parsed)
-    if missing:
-        raise ValueError(f"LLM JSON missing translation ids: {sorted(missing)}")
-    return {group_id: parsed[group_id] for group_id in expected_ids}
+    return TranslationBatch.model_validate(_parse_json_response(response)).as_dict(expected_ids)
 
 
 def _validate_translations(groups: list[CueGroup], translations: dict[int, str]) -> None:
@@ -163,8 +193,10 @@ def _translate_group_batch(
     context_after: Sequence[CueGroup] | None = None,
 ) -> dict[int, str]:
     expected_ids = [group_id for group_id, _group in batch]
-    response = client.translate(_build_group_request(batch, context_before, context_after))
-    return _parse_group_translations(response, expected_ids)
+    output = _structured_output(client, _build_group_request(batch, context_before, context_after), TranslationBatch)
+    if not isinstance(output, TranslationBatch):
+        raise TypeError("Structured translation output was not a TranslationBatch.")
+    return output.as_dict(expected_ids)
 
 
 def _translate_chunk_bisect(
@@ -241,23 +273,9 @@ def _build_qa_request(batch: list[tuple[int, str, str]]) -> str:
 
 def _parse_qa_corrections(response: str) -> dict[int, str]:
     try:
-        data = _parse_json_response(response)
+        return QACorrectionBatch.model_validate(_parse_json_response(response)).as_dict()
     except ValueError, TypeError:
         return {}
-    if isinstance(data, dict) and "corrections" in data:
-        data = data["corrections"]
-    if not isinstance(data, list):
-        return {}
-    result: dict[int, str] = {}
-    for item in data:
-        if not isinstance(item, dict):
-            continue
-        try:
-            group_id, translation = _translation_from_item(item)
-            result[group_id] = clean_translation(translation)
-        except ValueError, KeyError:
-            pass
-    return result
 
 
 def _qa_pass(
@@ -272,7 +290,10 @@ def _qa_pass(
     corrections_total = 0
     for chunk in chunks:
         try:
-            corrections = _parse_qa_corrections(client.translate(_build_qa_request(chunk)))
+            output = _structured_output(client, _build_qa_request(chunk), QACorrectionBatch)
+            if not isinstance(output, QACorrectionBatch):
+                raise TypeError("Structured QA output was not a QACorrectionBatch.")
+            corrections = output.as_dict()
             for group_id, corrected in corrections.items():
                 if 0 <= group_id < len(result):
                     result[group_id] = corrected
