@@ -274,7 +274,8 @@ def _build_qa_request(batch: list[tuple[int, str, str]]) -> str:
 def _parse_qa_corrections(response: str) -> dict[int, str]:
     try:
         return QACorrectionBatch.model_validate(_parse_json_response(response)).as_dict()
-    except ValueError, TypeError:
+    except (ValueError, TypeError) as exc:
+        _log.warning("Failed to parse QA corrections: %s", exc)
         return {}
 
 
@@ -376,7 +377,6 @@ def translate_srt(
     if quality_pass:
         _log.info("Running QA pass...")
         translated_groups = _qa_pass(groups, translated_groups, client)
-        _validate_translations(groups, dict(enumerate(translated_groups)))
     translation_cache = {
         group.source_text: translated for group, translated in zip(groups, translated_groups) if group.source_text
     }

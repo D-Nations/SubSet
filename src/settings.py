@@ -1,3 +1,5 @@
+from functools import lru_cache
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from src.constants import PROVIDERS
@@ -36,5 +38,6 @@ class AppSettings(BaseSettings):
         return override or self.translator_model or getattr(self, model_env.lower()) or default_model
 
 
+@lru_cache(maxsize=1)
 def get_settings() -> AppSettings:
     return AppSettings()
